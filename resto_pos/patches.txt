@@ -2,3 +2,4 @@
 
 [post_model_sync]
 resto_pos.patches.set_new_defaults
+resto_pos.patches.use_erpnext_masters

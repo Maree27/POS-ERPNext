@@ -48,7 +48,7 @@ export default {
 		save() {
 			if (!payOffline(this.order, this.payments)) return;
 			toast(this.change ? `Saved. Change ${this.$money(this.change)}` : "Payment saved on this device", "good", 8000);
-			if (read("print-receipt")) {
+			if (read("print-receipt", !!boot.print_receipt)) {
 				const { totals, items } = this.order;
 				const lines = items.filter((row) => row.status !== "Cancelled").map((row) => ({ ...row, details: row.details || [] }));
 				const payments = this.payments.map((row, index) => ({ mode: row.mode, tendered: row.amount, change: index === this.payments.length - 1 ? this.change : 0 }));

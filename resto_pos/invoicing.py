@@ -4,6 +4,8 @@ This runs in the background by default so the queue at the counter never waits f
 bill that fails keeps its error, is tried again by the scheduler, and shows up on the cash screen.
 """
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_time
@@ -84,7 +86,37 @@ def customer_for(bill, pos):
 	return pos.customer
 
 
+@contextmanager
+def keep_price_list():
+	"""Stop ERPNext from learning prices from restaurant invoices.
+
+	By default ERPNext saves the first rate it sees as the Item Price. A burger first sold with extra
+	cheese would keep that higher price. Other invoices go on as before.
+	"""
+	from erpnext.stock import get_item_details as erpnext_items
+
+	original = erpnext_items.insert_item_price
+	if not hasattr(original, "resto_pos"):
+
+		def insert_item_price(ctx):
+			if not frappe.flags.resto_keep_price_list:
+				original(ctx)
+
+		insert_item_price.resto_pos = True
+		erpnext_items.insert_item_price = insert_item_price
+	frappe.flags.resto_keep_price_list = True
+	try:
+		yield
+	finally:
+		frappe.flags.resto_keep_price_list = False
+
+
 def make_invoice(bill):
+	with keep_price_list():
+		return create_invoice(bill)
+
+
+def create_invoice(bill):
 	pos = profile()
 	taxes = tax_rows(pos)
 	cost_center = pos.cost_center or frappe.get_cached_value("Company", pos.company, "cost_center")

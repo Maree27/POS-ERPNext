@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
 
 from resto_pos import choices, stock
+from resto_pos.menu import item_groups, use_list_prices
 from resto_pos.recipes import stock_line
 from resto_pos.utils import business_date, lock, money, next_name, notify, settings
 
@@ -144,7 +145,7 @@ def load_dishes(codes):
 			for row in frappe.get_all(
 				"Resto Menu Item",
 				filters={"item": ["in", list(items) or [""]]},
-				fields=["item", "menu_name", "course", "station", "price", "online_price", "available", "is_combo"],
+				fields=["item", "menu_name", "station", "price", "online_price", "available", "is_combo"],
 			)
 		}
 
@@ -152,6 +153,7 @@ def load_dishes(codes):
 	slots = choices.combo_slots([row.item for row in menu.values() if row.is_combo])
 	inside = {choice.dish for combo in slots.values() for slot in combo for choice in slot["choices"]}
 	menu.update(fetch(inside - set(menu)))
+	use_list_prices(menu.values())
 	linked = choices.dish_groups(menu)
 	groups = choices.addon_groups({name for names in linked.values() for name in names}) if linked else {}
 	for row in menu.values():
@@ -169,6 +171,8 @@ def add_lines(order, lines, offline=False):
 	lines = [line for line in lines if not (line.get("client_id") and line["client_id"] in known)]
 	menu = load_dishes({line.get("item") for line in lines})
 	online = order.order_type == "Online"
+	if not offline:
+		check_groups([menu[line["item"]] for line in lines if line.get("item") in menu])
 	added = []
 	for line in lines:
 		dish = menu.get(line.get("item"))
@@ -227,6 +231,17 @@ def clean_note(text):
 	return " ".join(cstr(text).split())[:140]
 
 
+def check_groups(dishes):
+	"""The POS Profile can limit which Item Groups are sold."""
+	groups = dict(
+		frappe.get_all("Item", {"name": ["in", [dish.item for dish in dishes] or [""]]}, ["name", "item_group"], as_list=True)
+	)
+	allowed = set(item_groups())
+	for dish in dishes:
+		if groups.get(dish.item) not in allowed:
+			frappe.throw(_("{0} is in an Item Group that this POS Profile does not sell.").format(dish.menu_name))
+
+
 def check_available(dish):
 	if not dish.available:
 		frappe.throw(_("{0} is sold out.").format(dish.menu_name), title=_("Sold Out"))
@@ -236,7 +251,6 @@ def dish_values(dish, addons=None):
 	return {
 		"item": dish.item,
 		"item_name": dish.menu_name,
-		"course": dish.course,
 		"station": dish.station,
 		"addons": choices.pack(addons),
 	}
@@ -436,7 +450,6 @@ def split_row(order, row, qty, combo_key=None):
 			"addons",
 			"is_combo",
 			"is_part",
-			"course",
 			"station",
 			"kitchen_status",
 			"kot",
