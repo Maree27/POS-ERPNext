@@ -97,8 +97,12 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertEqual(result["order"]["status"], "Completed")
 		self.assertEqual(frappe.db.get_value("Resto Table", self.table, "needs_cleaning"), 1)
 
-		frappe.set_user("Administrator")
+		# Background jobs run as the person who paid the bill, who has no accounting role.
 		invoicing.book(bill["name"])
+		stock.post_usage()
+		self.assertEqual(frappe.session.user, USERS["cashier"])
+		self.assertFalse(frappe.db.exists("Resto Ingredient Usage", {"resto_order": order["name"], "posted": 0}))
+		frappe.set_user("Administrator")
 		invoice = frappe.get_doc("Sales Invoice", frappe.db.get_value("Resto Bill", bill["name"], "invoice"))
 		self.assertEqual((invoice.docstatus, invoice.grand_total, invoice.outstanding_amount), (1, 1920, 0))
 		self.assertEqual({p.mode_of_payment: p.amount for p in invoice.payments}, {"Card": 900, "Cash": 1020})
@@ -132,6 +136,27 @@ class TestRestaurant(IntegrationTestCase):
 		stock.post_usage()
 		self.assertTrue(frappe.db.exists("Resto Ingredient Usage", {"resto_order": order["name"], "posted": 0}))
 		stock_api.adjust("Chocolate Cake Slice", "receive", 10, 180, "PO 12")
+		stock.post_usage()
+		self.assertFalse(frappe.db.exists("Resto Ingredient Usage", {"resto_order": order["name"], "posted": 0}))
+
+	def test_half_units_wait_and_a_bad_ingredient_is_kept_apart(self):
+		usage = lambda item, qty: frappe._dict(name=item, item=item, qty=qty)  # noqa: E731
+		halves = [usage("a", 0.5), usage("b", 0.5), usage("c", 0.5)]
+		self.assertEqual(stock.coverable(halves, 10, whole=1), (halves[:2], 1))
+		self.assertEqual(stock.coverable(halves, 10, whole=0), (halves, 1.5))
+		self.assertEqual(stock.coverable(halves, 0.9, whole=0), (halves[:1], 0.5))
+
+		stock.post_usage()
+		order = self.order([{"item": "Cappuccino", "qty": 1}])
+		frappe.db.set_value("Item", "Coffee Beans", "disabled", 1)
+		frappe.clear_document_cache("Item", "Coffee Beans")
+		stock.post_usage()
+		rows = dict(
+			frappe.get_all("Resto Ingredient Usage", {"resto_order": order["name"]}, ["item", "posted"], as_list=True)
+		)
+		self.assertEqual(rows, {"Coffee Beans": 0, "Milk": 1})
+		frappe.db.set_value("Item", "Coffee Beans", "disabled", 0)
+		frappe.clear_document_cache("Item", "Coffee Beans")
 		stock.post_usage()
 		self.assertFalse(frappe.db.exists("Resto Ingredient Usage", {"resto_order": order["name"], "posted": 0}))
 
@@ -276,6 +301,18 @@ class TestRestaurant(IntegrationTestCase):
 			shifts.approve_shift(shift["name"])
 		self.as_user("manager")
 		self.assertEqual(shifts.approve_shift(shift["name"])["status"], "Approved")
+
+	def test_manager_receives_stock_and_adds_ingredients(self):
+		self.as_user("manager")
+		before = stock.on_hand(["Potato"])["Potato"]
+		stock_api.adjust("Potato", "receive", 5, 95, "PO 7")
+		stock_api.adjust("Potato", "write_off", 2, note="Spoiled")
+		self.assertEqual(stock.on_hand(["Potato"])["Potato"], before + 3)
+		name = stock_api.new_ingredient(f"Herb {frappe.generate_hash(length=6)}", "Kg", 3, 100, 1)
+		self.assertEqual(stock.on_hand([name])[name], 3)
+		self.as_user("supervisor")
+		with self.assertRaises(frappe.PermissionError):
+			stock_api.adjust("Potato", "receive", 5)
 
 	def test_reservations_cannot_overlap(self):
 		start = add_to_date(now_datetime(), minutes=20, as_datetime=True)

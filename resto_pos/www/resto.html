@@ -1,1 +1,31 @@
-<div id="app"></div>
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#0F3D3E">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<title>Resto POS</title>
+	<link rel="icon" href="/assets/resto_pos/images/logo.svg" type="image/svg+xml">
+	<link rel="preload" href="/assets/resto_pos/fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+	{{ include_style("resto_pos.bundle.css") }}
+</head>
+<body>
+	{% if no_access %}
+	<main class="gate">
+		<img src="/assets/resto_pos/images/logo.svg" alt="" width="64" height="64">
+		<h1>Your account has no POS role yet</h1>
+		<p>Ask a manager to give {{ frappe.session.user | e }} one of the restaurant roles in ERPNext, then reload this page.</p>
+		<a class="btn primary" href="/desk">Open ERPNext</a>
+	</main>
+	{% else %}
+	<div id="app"></div>
+	<script>
+		window.csrf_token = {{ csrf_token | tojson }};
+		window.resto_boot = {{ boot | tojson }};
+	</script>
+	{{ include_script("resto_pos.bundle.js") }}
+	{% endif %}
+</body>
+</html>

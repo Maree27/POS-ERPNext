@@ -1,0 +1,123 @@
+<template>
+	<div class="page orders">
+		<header class="bar">
+			<h1>Orders</h1>
+			<div class="tabs" role="tablist">
+				<button v-for="row in types" :key="row.value" role="tab" :aria-selected="type === row.value" :class="{ on: type === row.value }" @click="pick({ type: row.value })">
+					{{ row.label }} <small>{{ row.value ? counts[row.value] || 0 : total }}</small>
+				</button>
+			</div>
+			<div class="spacer"></div>
+			<div class="seg"><button :class="{ on: when === 'open' }" @click="pick({ when: 'open' })">Open</button><button :class="{ on: when === 'closed' }" @click="pick({ when: 'closed' })">Closed</button></div>
+			<label class="search"><Icon name="search" /><span class="sr">Search orders</span><input v-model="search" type="search" placeholder="Number, table, guest or phone" @input="later" /></label>
+		</header>
+
+		<div v-if="!loaded" class="skeleton-grid"><i v-for="n in 9" :key="n"></i></div>
+		<div v-else-if="!orders.length" class="empty">
+			<h2>{{ search ? "No order matches" : when === "open" ? "No open orders" : "Nothing closed in the last day" }}</h2>
+			<p>{{ search ? "Try the number on the ticket, or the table name." : "Start one from Tables." }}</p>
+			<button v-if="!search" class="btn primary" @click="go('floor')">Go to tables</button>
+		</div>
+		<div v-else class="order-cards">
+			<button v-for="row in orders" :key="row.name" class="order-card" :class="wait(row) === null ? '' : 'heat-' + tone(row)" @click="go('order', row.name)">
+				<span class="order-top">
+					<b>{{ title(row) }}</b>
+					<span v-if="wait(row) !== null" class="timer" :class="tone(row)">{{ $clock(wait(row)) }}</span>
+				</span>
+				<span class="muted">#{{ row.token }}<template v-if="row.customer_name"> · {{ row.customer_name }}</template><template v-if="row.channel_ref"> · {{ row.channel_ref }}</template></span>
+				<span class="order-top">
+					<span><span class="pill" :class="row.status.replace(' ', '')">{{ row.status }}</span> <span v-if="row.payment_status !== 'Unpaid' && row.status !== 'Completed'" class="pill Paid">{{ row.payment_status }}</span></span>
+					<b>{{ $money(row.total) }}</b>
+				</span>
+				<small class="muted">{{ $qty(row.dishes) }} dishes · opened {{ $clock(age(row)) }} ago</small>
+			</button>
+		</div>
+		<button v-if="more" class="btn wide" @click="loadMore">Show more orders</button>
+	</div>
+</template>
+
+<script>
+import { ageing, call, go, heat, onChange, toast } from "./store";
+
+export default {
+	data() {
+		return {
+			types: [
+				{ value: "", label: "All" },
+				{ value: "Dine In", label: "Dine in" },
+				{ value: "Take Away", label: "Take away" },
+				{ value: "Online", label: "Online" },
+			],
+			type: "",
+			when: "open",
+			search: "",
+			orders: [],
+			counts: {},
+			more: false,
+			pages: 1,
+			loaded: false,
+			loadedAt: 0,
+		};
+	},
+	computed: {
+		total() {
+			return Object.values(this.counts).reduce((sum, count) => sum + count, 0);
+		},
+	},
+	created() {
+		this.load();
+		this.stop = onChange(["order", "payment", "kitchen", "floor"], this.load, 1200);
+	},
+	beforeUnmount() {
+		this.stop();
+		clearTimeout(this.timer);
+	},
+	methods: {
+		go,
+		pick(change) {
+			Object.assign(this, change, { pages: 1 });
+			this.load();
+		},
+		later() {
+			clearTimeout(this.timer);
+			this.timer = setTimeout(() => this.pick({}), 250);
+		},
+		async load() {
+			const ticket = (this.ticket = (this.ticket || 0) + 1);
+			try {
+				let orders = [];
+				let result;
+				for (let page = 0; page < this.pages; page++) {
+					result = await this.fetchPage(orders.length);
+					orders = orders.concat(result.orders);
+					if (!result.more) break;
+				}
+				if (ticket !== this.ticket) return; // a newer search has started
+				Object.assign(this, { orders, counts: result.counts, more: result.more, loaded: true, loadedAt: Date.now() });
+			} catch (error) {
+				if (!this.loaded) toast(error.message, "bad");
+			}
+		},
+		fetchPage(start) {
+			return call("orders.list_orders", { order_type: this.type || null, state: this.when, search: this.search || null, start });
+		},
+		loadMore() {
+			this.pages++;
+			this.load();
+		},
+		title(row) {
+			if (row.table_no) return `Table ${row.table_no}${row.party !== "A" ? ` / ${row.party}` : ""}`;
+			return row.channel || row.order_type;
+		},
+		wait(row) {
+			return row.waiting_seconds === null ? null : ageing(row.waiting_seconds, this.loadedAt);
+		},
+		tone(row) {
+			return heat(this.wait(row));
+		},
+		age(row) {
+			return ageing(row.open_seconds, this.loadedAt);
+		},
+	},
+};
+</script>

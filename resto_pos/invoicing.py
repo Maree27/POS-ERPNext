@@ -9,7 +9,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_time
 
 from resto_pos.billing import tax_rows
-from resto_pos.utils import lock, notify, profile, settings
+from resto_pos.utils import as_system, lock, notify, profile, read_committed, settings
 
 MAX_ATTEMPTS = 5
 TOLERANCE = 0.05
@@ -30,9 +30,12 @@ def queue_invoice(bill_name):
 
 
 def process(bill_name):
+	read_committed()
 	try:
 		book(bill_name)
 		frappe.db.commit()  # nosemgrep: one bill is one unit of work
+	except frappe.QueryDeadlockError:
+		frappe.db.rollback()  # the bill stays Pending and the scheduler picks it up
 	except Exception as error:
 		frappe.db.rollback()
 		message = frappe.utils.strip_html(str(error))[:500] or type(error).__name__
@@ -60,10 +63,11 @@ def book(bill_name):
 	bill = lock("Resto Bill", bill_name)
 	if bill.status not in ("Paid", "Refunded"):
 		return
-	if not bill.invoice:
-		bill.invoice = make_invoice(bill)
-	if bill.status == "Refunded" and not bill.credit_note:
-		bill.credit_note = make_credit_note(bill)
+	with as_system():
+		if not bill.invoice:
+			bill.invoice = make_invoice(bill)
+		if bill.status == "Refunded" and not bill.credit_note:
+			bill.credit_note = make_credit_note(bill)
 	bill.update({"invoice_status": "Created", "invoice_error": None})
 	bill.flags.ignore_permissions = True
 	bill.save()

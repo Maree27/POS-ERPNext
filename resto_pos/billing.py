@@ -333,7 +333,12 @@ def is_cash(mode):
 
 
 def current_shift(required=None):
-	name = frappe.db.get_value("Resto Shift", {"cashier": frappe.session.user, "status": "Open"}, for_update=True)
+	name = frappe.db.get_value("Resto Shift", {"cashier": frappe.session.user, "status": "Open"})
+	# A shared lock lets payments run side by side but not while the shift is being closed.
+	if name and not frappe.db.sql(
+		"select name from `tabResto Shift` where name = %s and status = 'Open' lock in share mode", name
+	):
+		name = None
 	if not name and (cint(settings().require_shift) if required is None else required):
 		frappe.throw(_("Open your cash shift before taking payments."), title=_("No Open Shift"))
 	return name

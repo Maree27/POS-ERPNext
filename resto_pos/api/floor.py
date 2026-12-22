@@ -122,9 +122,14 @@ def separate_tables(table):
 def save_layout(tables, removed=None):
 	"""Save the floor plan editor."""
 	for row in parse(tables, []):
-		if row.get("is_new"):
+		name = (row.get("name") or "").strip()
+		if row.get("is_new") and frappe.db.get_value("Resto Table", name, "disabled"):
+			# A removed table comes back under its old name.
+			doc = frappe.get_doc("Resto Table", name)
+			doc.disabled = 0
+		elif row.get("is_new"):
 			doc = frappe.new_doc("Resto Table")
-			doc.table_name = (row.get("name") or "").strip()
+			doc.table_name = name
 		else:
 			doc = frappe.get_doc("Resto Table", row["name"])
 		doc.update(

@@ -16,8 +16,15 @@ def period(filters):
 	return {"start": start, "end": end}
 
 
-def column(name, label, kind="Data", width=130, options=None):
-	return {"fieldname": name, "label": label, "fieldtype": kind, "width": width, "options": options}
+def column(name, label, kind="Data", width=130, options=None, total=True):
+	return {
+		"fieldname": name,
+		"label": label,
+		"fieldtype": kind,
+		"width": width,
+		"options": options,
+		"disable_total": int(not total),
+	}
 
 
 def rows(query, values):
@@ -61,7 +68,7 @@ def daily_sales(values):
 		column("dine_in", _("Dine In"), "Currency"),
 		column("take_away", _("Take Away"), "Currency"),
 		column("online", _("Online"), "Currency"),
-		column("average", _("Average Bill"), "Currency"),
+		column("average", _("Average Bill"), "Currency", total=False),
 		column("refunded", _("Refunded"), "Currency"),
 	], sorted(days.values(), key=lambda row: row.business_date)
 
@@ -72,7 +79,7 @@ def dish_sales(values):
 		column("course", _("Course"), "Data", 140),
 		column("qty", _("Sold"), "Float", 90),
 		column("amount", _("Sales"), "Currency"),
-		column("share", _("Share (%)"), "Percent", 100),
+		column("share", _("Share (%)"), "Percent", 100, total=False),
 	], rows(
 		"""
 		select i.item, max(i.item_name) as item_name, max(m.course) as course, sum(i.qty) as qty,
@@ -112,7 +119,7 @@ def staff_sales(values):
 		column("orders", _("Orders"), "Int", 90),
 		column("guests", _("Guests"), "Int", 90),
 		column("total", _("Sales"), "Currency"),
-		column("average", _("Per Order"), "Currency"),
+		column("average", _("Per Order"), "Currency", total=False),
 	], rows(
 		"""
 		select s.captain, max(u.full_name) as full_name, count(*) as orders, sum(s.guests) as guests,
@@ -133,8 +140,8 @@ def kitchen_speed(values):
 	return [
 		column("station", _("Station"), "Data", 160),
 		column("tickets", _("Tickets"), "Int", 90),
-		column("average", _("Average Minutes"), "Float", 140),
-		column("slowest", _("Slowest Minutes"), "Float", 140),
+		column("average", _("Average Minutes"), "Float", 140, total=False),
+		column("slowest", _("Slowest Minutes"), "Float", 140, total=False),
 		column("on_time", _("Green"), "Int", 90),
 		column("slow", _("Yellow"), "Int", 90),
 		column("late", _("Red"), "Int", 90),
@@ -189,10 +196,10 @@ def shift_cash(values):
 def ingredient_consumption(values):
 	return [
 		column("item_name", _("Ingredient"), "Data", 200),
-		column("qty", _("Used"), "Float", 110),
+		column("qty", _("Used"), "Float", 110, total=False),
 		column("uom", _("Unit"), "Data", 80),
 		column("cost", _("Cost at Current Rate"), "Currency", 160),
-		column("waiting", _("Not Yet Posted"), "Float", 130),
+		column("waiting", _("Not Yet Posted"), "Float", 130, total=False),
 	], rows(
 		"""
 		select u.item, max(i.item_name) as item_name, sum(u.qty) as qty, max(i.stock_uom) as uom,
