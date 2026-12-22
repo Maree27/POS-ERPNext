@@ -1,0 +1,369 @@
+"""Bills, splits and payments.
+
+An order has one bill by default. Splitting it creates several, each with its own dishes, so every
+guest can pay for what they ate. Each bill takes any number of payments, such as part cash and part
+card. A paid bill becomes one Sales Invoice (see resto_pos.invoicing).
+"""
+
+import frappe
+from frappe import _
+from frappe.utils import cint, cstr, flt, now_datetime
+
+from resto_pos import orders, stock
+from resto_pos.kitchen import close_tickets
+from resto_pos.permissions import can
+from resto_pos.utils import business_date, lock, money, notify, profile, settings
+
+SETTLED = 0.005
+
+
+def tax_rows(pos=None):
+	"""Tax rates from the POS Profile. Percentages of the net total are supported."""
+	pos = pos or profile()
+	if not pos.taxes_and_charges:
+		return []
+	template = frappe.get_cached_doc("Sales Taxes and Charges Template", pos.taxes_and_charges)
+	for row in template.taxes:
+		if row.charge_type != "On Net Total":
+			frappe.throw(
+				_("Tax template {0}: only 'On Net Total' taxes work in the restaurant POS.").format(template.name)
+			)
+	return [
+		frappe._dict(
+			account=row.account_head,
+			description=row.description,
+			rate=flt(row.rate),
+			inclusive=cint(row.included_in_print_rate),
+			cost_center=row.cost_center,
+		)
+		for row in template.taxes
+	]
+
+
+def totals(subtotal, order_type, discount=0):
+	"""Everything between the dish prices and the amount to pay."""
+	conf = settings()
+	discount = money(min(max(discount, 0), subtotal))
+	after = money(subtotal - discount)
+	taxes = tax_rows()
+	inclusive = sum(tax.rate for tax in taxes if tax.inclusive)
+	net = after / (1 + inclusive / 100)
+	tax = money(sum(net * tax.rate / 100 for tax in taxes))
+	extra_tax = money(sum(net * tax.rate / 100 for tax in taxes if not tax.inclusive))
+	service = 0
+	if order_type == "Dine In":
+		service = money(after * flt(conf.service_charge_percent) / 100)
+	exact = money(after + extra_tax + service)
+	total, step = exact, flt(conf.round_total_to)
+	if step > 0:
+		total = money(int(exact / step + 0.5) * step)
+	return {
+		"subtotal": money(subtotal),
+		"discount": discount,
+		"service_charge": service,
+		"tax": tax,
+		"rounding": money(total - exact),
+		"total": total,
+	}
+
+
+def order_discount(order, subtotal):
+	if not flt(order.discount_value):
+		return 0
+	if order.discount_type == "Percent":
+		return subtotal * flt(order.discount_value) / 100
+	return flt(order.discount_value) * subtotal / flt(order.total) if flt(order.total) else 0
+
+
+def order_totals(order):
+	return totals(flt(order.total), order.order_type, order_discount(order, flt(order.total)))
+
+
+def set_discount(order, kind, value, reason):
+	if kind not in ("Percent", "Amount"):
+		frappe.throw(_("Choose a percentage or an amount."))
+	value = max(0, flt(value))
+	if any(flt(row.billed_qty) for row in order.items):
+		frappe.throw(_("A discount cannot change after a payment."))
+	percent = value if kind == "Percent" else (value / flt(order.total) * 100 if flt(order.total) else 0)
+	if percent > 100:
+		frappe.throw(_("The discount is more than the bill."))
+	limit = flt(settings().max_cashier_discount)
+	if percent > limit and not can("discount_over_limit"):
+		frappe.throw(
+			_("You can give up to {0}%. Ask a cash supervisor or manager for more.").format(limit),
+			frappe.PermissionError,
+		)
+	if value and not cstr(reason).strip():
+		frappe.throw(_("Enter a reason for the discount."))
+	orders.drop_unpaid_bills(order)
+	order.update(
+		{
+			"discount_type": kind,
+			"discount_value": value,
+			"discount_reason": cstr(reason).strip()[:140] if value else None,
+			"discount_by": frappe.session.user if value else None,
+		}
+	)
+
+
+# Splitting
+
+
+def open_lines(order):
+	return [
+		(row, orders.free_qty(row))
+		for row in order.items
+		if row.kitchen_status != "Cancelled" and orders.free_qty(row) > 0
+	]
+
+
+def split(order, mode, groups=None):
+	"""Replace the unpaid bills of an order.
+
+	mode "single": one bill. "person": one bill for each person number, shared dishes apart.
+	"items": groups of [{label, lines: [{row, qty}]}], anything left over goes on one more bill.
+	"""
+	orders.drop_unpaid_bills(order)
+	lines = open_lines(order)
+	if not lines:
+		return
+	if mode == "single":
+		plan = [(_("Full bill") if not has_paid_bills(order) else _("Remaining"), lines)]
+	elif mode == "person":
+		seats = {}
+		for row, qty in lines:
+			seats.setdefault(cint(row.seat), []).append((row, qty))
+		plan = [
+			(_("Person {0}").format(seat) if seat else _("Shared"), seats[seat])
+			for seat in sorted(seats, key=lambda seat: (seat == 0, seat))
+		]
+	elif mode == "items":
+		plan = plan_groups(order, lines, groups or [])
+	else:
+		frappe.throw(_("Unknown way to split."))
+	for label, picks in plan:
+		make_bill(order, label, picks)
+
+
+def has_paid_bills(order):
+	return any(flt(row.billed_qty) for row in order.items)
+
+
+def plan_groups(order, lines, groups):
+	left = {row.name: qty for row, qty in lines}
+	rows = {row.name: row for row, _qty in lines}
+	plan = []
+	for number, group in enumerate(groups, 1):
+		picks = []
+		for pick in group.get("lines") or []:
+			name, qty = pick.get("row"), flt(pick.get("qty"))
+			if qty <= 0:
+				continue
+			if name not in left or qty != cint(qty) or qty > left[name]:
+				frappe.throw(_("The split does not match the order any more. Refresh and try again."))
+			left[name] -= qty
+			picks.append((rows[name], qty))
+		if picks:
+			plan.append((cstr(group.get("label")).strip()[:60] or _("Bill {0}").format(number), picks))
+	rest = [(rows[name], qty) for name, qty in left.items() if qty > 0]
+	if rest:
+		plan.append((_("Remaining"), rest))
+	return plan
+
+
+def make_bill(order, label, picks):
+	bill = frappe.new_doc("Resto Bill")
+	subtotal = 0
+	for row, qty in picks:
+		amount = money(qty * flt(row.rate))
+		subtotal += amount
+		bill.append(
+			"items",
+			{
+				"order_item": row.name,
+				"item": row.item,
+				"item_name": row.item_name,
+				"seat": row.seat,
+				"qty": qty,
+				"rate": row.rate,
+				"amount": amount,
+			},
+		)
+	bill.update(
+		{
+			"resto_order": order.name,
+			"label": label,
+			"order_type": order.order_type,
+			"token": order.token,
+			"table_no": order.table_no,
+			"business_date": business_date(),
+			**totals(subtotal, order.order_type, order_discount(order, subtotal)),
+		}
+	)
+	bill.flags.ignore_permissions = True
+	bill.insert()
+	return bill
+
+
+def bills_of(order_name):
+	names = frappe.get_all("Resto Bill", {"resto_order": order_name}, pluck="name", order_by="creation asc, name asc")
+	return [frappe.get_doc("Resto Bill", name) for name in names]
+
+
+def ensure_bills(order):
+	"""Make sure every dish is on a bill."""
+	billed = {}
+	for bill in bills_of(order.name):
+		if bill.status == "Unpaid":
+			for line in bill.items:
+				billed[line.order_item] = billed.get(line.order_item, 0) + flt(line.qty)
+	if any(billed.get(row.name, 0) != qty for row, qty in open_lines(order)):
+		split(order, "single")
+
+
+# Paying
+
+
+def pay(order, bill_name, payments):
+	"""Take one or more payments on a bill. Returns the bill and any new kitchen tickets."""
+	bill = lock("Resto Bill", bill_name)
+	if bill.resto_order != order.name:
+		frappe.throw(_("That bill belongs to another order."))
+	known = {row.client_id for row in bill.payments if row.client_id}
+	payments = [row for row in payments if row.get("client_id") not in known or not row.get("client_id")]
+	if not payments:
+		return bill, []
+	if bill.status not in ("Unpaid", "Partly Paid"):
+		frappe.throw(_("This bill is already settled."))
+
+	shift = current_shift()
+	modes = {row.mode_of_payment for row in profile().payments}
+	now = now_datetime()
+	for row in payments:
+		mode, amount = row.get("mode"), money(row.get("amount"))
+		if mode not in modes:
+			frappe.throw(_("{0} is not a payment mode of this POS Profile.").format(mode))
+		if amount <= 0:
+			frappe.throw(_("Enter an amount above zero."))
+		due = money(bill.total - flt(bill.paid))
+		change = 0
+		if amount > due:
+			if not is_cash(mode):
+				frappe.throw(_("Only {0} is left to pay. Only cash can give change.").format(due))
+			change = money(amount - due)
+		if due <= 0:
+			frappe.throw(_("Nothing is left to pay on this bill."))
+		bill.append(
+			"payments",
+			{
+				"mode_of_payment": mode,
+				"amount": money(amount - change),
+				"tendered": amount,
+				"change_amount": change,
+				"payer": cstr(row.get("payer")).strip()[:60],
+				"reference": cstr(row.get("reference")).strip()[:140],
+				"shift": shift,
+				"cashier": frappe.session.user,
+				"paid_at": now,
+				"client_id": row.get("client_id") or None,
+			},
+		)
+		bill.paid = money(flt(bill.paid) + amount - change)
+	return settle(order, bill, now)
+
+
+def settle(order, bill, now):
+	"""Bring order, kitchen, stock and accounts in line with what is now paid."""
+	first_payment = bill.status == "Unpaid"
+	done = bill.total - flt(bill.paid) < SETTLED
+	bill.status = "Paid" if done else "Partly Paid"
+	_usage, tickets = orders.send(order)
+	rows = {row.name: row for row in order.items}
+	for line in bill.items:
+		row = rows.get(line.order_item)
+		if not row:
+			frappe.throw(_("The order changed. Open the bill again."))
+		if first_payment:
+			row.billed_qty = flt(row.billed_qty) + flt(line.qty)
+		if done:
+			row.paid_qty = flt(row.paid_qty) + flt(line.qty)
+	if done:
+		bill.update(
+			{
+				"cashier": frappe.session.user,
+				"paid_at": now,
+				"business_date": business_date(),
+				"invoice_status": "Pending" if flt(bill.total) or flt(bill.subtotal) else "Not Required",
+			}
+		)
+		if settings().deduct_on == "Payment":
+			stock.record(
+				order.name,
+				[{"item": x.item, "qty": x.qty, "kot": rows[x.order_item].kot} for x in bill.items],
+			)
+	bill.flags.ignore_permissions = True
+	bill.save()
+	ready = [row for row in order.items if row.kitchen_status == "Ready"]
+	if order.order_type == "Dine In" and all(
+		flt(row.paid_qty) >= flt(row.qty) for row in order.items if row.kitchen_status != "Cancelled"
+	):
+		# Guests who settle have eaten, even if nobody marked the plates as served.
+		for row in ready:
+			row.kitchen_status = "Served"
+	orders.save(order, kind="payment")
+	close_tickets({row.kot for row in ready})
+	if done and bill.invoice_status == "Pending":
+		from resto_pos.invoicing import queue_invoice
+
+		queue_invoice(bill.name)
+	return bill, tickets
+
+
+def settle_free_bill(order, bill_name):
+	"""Close a bill that a full discount brought to zero."""
+	bill = lock("Resto Bill", bill_name)
+	if bill.resto_order != order.name or bill.status != "Unpaid" or flt(bill.total) > 0:
+		frappe.throw(_("This bill still needs a payment."))
+	return settle(order, bill, now_datetime())
+
+
+def is_cash(mode):
+	return frappe.get_cached_value("Mode of Payment", mode, "type") == "Cash"
+
+
+def current_shift(required=None):
+	name = frappe.db.get_value("Resto Shift", {"cashier": frappe.session.user, "status": "Open"}, for_update=True)
+	if not name and (cint(settings().require_shift) if required is None else required):
+		frappe.throw(_("Open your cash shift before taking payments."), title=_("No Open Shift"))
+	return name
+
+
+def refund(bill_name, reason):
+	"""Give back a whole paid bill. The money leaves the drawer of the person refunding."""
+	bill = lock("Resto Bill", bill_name)
+	if bill.status != "Paid":
+		frappe.throw(_("Only a paid bill can be refunded."))
+	if not cstr(reason).strip():
+		frappe.throw(_("Enter a reason for the refund."))
+	bill.update(
+		{
+			"status": "Refunded",
+			"refunded_at": now_datetime(),
+			"refunded_by": frappe.session.user,
+			"refund_reason": cstr(reason).strip()[:140],
+			"refund_shift": current_shift(),
+		}
+	)
+	if bill.invoice_status == "Created":
+		bill.invoice_status = "Pending"
+	bill.flags.ignore_permissions = True
+	bill.save()
+	if bill.invoice_status == "Pending":
+		from resto_pos.invoicing import queue_invoice
+
+		queue_invoice(bill.name)
+	notify("payment", order=bill.resto_order)
+	return bill
+
+
