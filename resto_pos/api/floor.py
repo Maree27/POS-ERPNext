@@ -1,8 +1,9 @@
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint
+from frappe.utils import add_to_date, cint, flt
 
 from resto_pos import orders
+from resto_pos.api.orders import merge_orders
 from resto_pos.utils import api, notify, now_datetime, parse, seconds_since, settings
 
 
@@ -24,12 +25,13 @@ def get_floor():
 			"height",
 			"needs_cleaning",
 			"joined_to",
+			"split_into",
 		],
 		order_by="name asc",
 	)
 	open_orders = frappe.db.sql(
 		"""select o.name, o.token, o.table_no, o.party, o.guests, o.status, o.payment_status, o.total,
-			o.customer_name, o.opened_at, u.full_name as captain,
+			o.customer_name, o.opened_at, o.alert, o.home_table, u.full_name as captain,
 			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since
 		from `tabResto Order` o left join `tabUser` u on u.name = o.captain
@@ -74,6 +76,7 @@ def move_order(order, table, share=0):
 	if document.order_type != "Dine In":
 		frappe.throw(_("Only dine in orders have a table."))
 	old = document.table_no
+	document.home_table = None
 	orders.take_seat(document, table, share=cint(share))
 	if not orders.open_parties(old, exclude=document.name):
 		orders.release_table(old, dirty=True)
@@ -83,13 +86,24 @@ def move_order(order, table, share=0):
 
 
 @api("move_order", write=True)
-def join_tables(table, others):
-	"""Push free tables together with `table` for a large party."""
-	others = [name for name in parse(others, []) if name != table]
+def join_tables(table, others, one_bill=0):
+	"""Push tables together for one large group. Tables with guests bring their orders along.
+
+	With `one_bill` everything at the joined tables becomes one order. Otherwise each party keeps
+	its own order and goes back to its own table when the tables are pulled apart.
+	"""
+	others = sorted({name for name in parse(others, []) if name != table})
+	if not others:
+		frappe.throw(_("Choose the tables to join."))
+	# Orders are always locked before tables, the same way round as when an order is closed.
+	names = frappe.get_all(
+		"Resto Order", {"table_no": ["in", (table, *others)], "status": ["in", orders.OPEN]}, pluck="name"
+	)
+	documents = [orders.load(name) for name in sorted(names)]
 	rows = {
 		row.name: row
 		for row in frappe.db.sql(
-			"""select name, joined_to, needs_cleaning from `tabResto Table`
+			"""select name, joined_to, needs_cleaning, disabled from `tabResto Table`
 			where name in %s order by name for update""",
 			[(table, *others)],
 			as_dict=True,
@@ -97,24 +111,79 @@ def join_tables(table, others):
 	}
 	if table not in rows or rows[table].joined_to:
 		frappe.throw(_("Choose the main table first."))
-	for name in others:
+	for name in (table, *others):
 		row = rows.get(name)
-		if (
-			not row
-			or row.joined_to
-			or row.needs_cleaning
-			or orders.open_parties(name)
-			or frappe.db.exists("Resto Table", {"joined_to": name})
-		):
-			frappe.throw(_("Table {0} is not free to join.").format(name))
-		frappe.db.set_value("Resto Table", name, "joined_to", table)
+		if not row or row.disabled or row.needs_cleaning or (name != table and row.joined_to):
+			frappe.throw(_("Table {0} is not ready to join.").format(name))
+	arrived = frappe.get_all(
+		"Resto Order", {"table_no": ["in", (table, *others)], "status": ["in", orders.OPEN]}, pluck="name"
+	)
+	if set(arrived) != set(names):
+		frappe.throw(_("An order just started at one of these tables. Try again."))
+
+	taken = {document.party for document in documents if document.table_no == table}
+	for document in documents:
+		if document.table_no == table:
+			continue
+		document.home_table = document.home_table or document.table_no
+		document.table_no = table
+		document.party = next(letter for letter in orders.party_letters() if letter not in taken)
+		taken.add(document.party)
+		orders.save(document, kind="floor")
+		orders.relabel_tickets(document)
+	frappe.db.sql(
+		"""update `tabResto Table` set joined_to = %(table)s, split_into = 0
+		where name in %(others)s or joined_to in %(others)s""",
+		{"table": table, "others": tuple(others)},
+	)
+	result = None
+	if cint(one_bill) and len(documents) > 1:
+		first, *rest = sorted(documents, key=lambda document: (document.home_table is not None, document.party))
+		if any(flt(row.billed_qty) for document in rest for row in document.items):
+			frappe.throw(_("One of these orders has payments. Join the tables with separate bills."))
+		for document in rest:
+			merge_orders(document.name, first.name)
+		result = first.name
+	notify("floor", table=table)
+	return {"order": result}
+
+
+@api("move_order", write=True)
+def separate_tables(table, names=None):
+	"""Pull joined tables apart again. A party that came from another table goes back to it."""
+	joined = frappe.get_all("Resto Table", {"joined_to": table}, pluck="name")
+	names = [name for name in parse(names, []) or joined if name in joined]
+	returning = frappe.get_all(
+		"Resto Order", {"table_no": table, "home_table": ["in", names or [""]], "status": ["in", orders.OPEN]}, pluck="name"
+	)
+	documents = [orders.load(name) for name in sorted(returning)]
+	if names:
+		frappe.db.sql("update `tabResto Table` set joined_to = null where name in %s", [tuple(names)])
+	for document in documents:
+		home = document.home_table
+		document.home_table = None
+		orders.take_seat(document, home, share=True)
+		orders.save(document, kind="floor")
+		orders.relabel_tickets(document)
 	notify("floor", table=table)
 
 
 @api("move_order", write=True)
-def separate_tables(table):
-	"""Pull joined tables apart again."""
-	frappe.db.sql("update `tabResto Table` set joined_to = null where joined_to = %s or name = %s", (table, table))
+def split_table(table, parts=2):
+	"""Divide one table so that two or more parties can sit at it, each with their own order."""
+	parts = cint(parts)
+	if parts and not 2 <= parts <= 4:
+		frappe.throw(_("A table can be split into two, three or four."))
+	row = frappe.db.get_value(
+		"Resto Table", table, ["joined_to", "needs_cleaning", "seats"], as_dict=True, for_update=True
+	)
+	if not row or row.joined_to:
+		frappe.throw(_("Pull the joined tables apart first."))
+	if row.needs_cleaning and parts:
+		frappe.throw(_("Table {0} needs cleaning first.").format(table))
+	if len(orders.open_parties(table)) > max(parts, 1):
+		frappe.throw(_("{0} parties are sitting here. Close or merge their orders first.").format(len(orders.open_parties(table))))
+	frappe.db.set_value("Resto Table", table, "split_into", parts)
 	notify("floor", table=table)
 
 

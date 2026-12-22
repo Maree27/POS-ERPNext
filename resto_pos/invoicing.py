@@ -147,6 +147,17 @@ def make_invoice(bill):
 				"cost_center": cost_center,
 			},
 		)
+	if flt(bill.delivery_charge):
+		invoice.append(
+			"taxes",
+			{
+				"charge_type": "Actual",
+				"account_head": delivery_account(pos.company),
+				"description": _("Delivery Charge"),
+				"tax_amount": bill.delivery_charge,
+				"cost_center": cost_center,
+			},
+		)
 	inclusive = any(tax.inclusive for tax in taxes)
 	if flt(bill.discount):
 		invoice.apply_discount_on = "Grand Total" if inclusive else "Net Total"
@@ -183,6 +194,15 @@ def make_invoice(bill):
 		frappe.throw(_("Invoice total {0} does not match bill total {1}.").format(invoice.grand_total, bill.total))
 	invoice.submit()
 	return invoice.name
+
+
+def delivery_account(company):
+	account = settings().delivery_charge_account or frappe.get_cached_value(
+		"Company", company, "default_income_account"
+	)
+	if not account:
+		frappe.throw(_("Choose a Delivery Charge Account in Resto Settings."))
+	return account
 
 
 def match_total(invoice, bill, cost_center):

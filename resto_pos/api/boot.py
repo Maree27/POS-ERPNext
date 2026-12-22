@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import cint, flt
 
-from resto_pos import choices, stock
+from resto_pos import billing, choices, stock
 from resto_pos.permissions import MANAGER, capabilities
 from resto_pos.utils import api, notify, now_datetime, revision, settings
 
@@ -24,6 +24,17 @@ def boot_data():
 		"reservation_minutes": cint(conf.reservation_minutes) or 90,
 		"max_cashier_discount": flt(conf.max_cashier_discount),
 		"require_shift": cint(conf.require_shift),
+		"shift_open": bool(frappe.db.exists("Resto Shift", {"cashier": user.name, "status": "Open"})),
+		"require_guest_details": cint(conf.require_guest_details),
+		"delivery_charge": flt(conf.delivery_charge),
+		"day_ends_at": cint(conf.day_ends_at),
+		"cash_notes": sorted(
+			{flt(note) for note in (conf.cash_notes or "").replace(";", ",").split(",") if flt(note) > 0}, reverse=True
+		),
+		# Enough to work out a bill while the server cannot be reached.
+		"service_charge_percent": flt(conf.service_charge_percent),
+		"round_total_to": flt(conf.round_total_to),
+		"taxes": [],
 		"receipt_header": conf.receipt_header,
 		"receipt_footer": conf.receipt_footer,
 		"quick_notes": [note.strip() for note in (conf.quick_notes or "").splitlines() if note.strip()],
@@ -46,6 +57,9 @@ def boot_data():
 				"default": cint(row.default),
 			}
 			for row in pos.payments
+		]
+		data["taxes"] = [
+			{"label": tax.description, "rate": tax.rate, "inclusive": tax.inclusive} for tax in billing.tax_rows(pos)
 		]
 		code = frappe.get_cached_value("Company", pos.company, "default_currency")
 		currency = frappe.get_cached_doc("Currency", code)

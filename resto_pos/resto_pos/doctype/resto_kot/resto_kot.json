@@ -14,12 +14,20 @@
   "table_no",
   "party",
   "captain",
+  "customer_name",
+  "promised_at",
+  "offline",
   "times_section",
   "sent_at",
   "started_at",
   "column_break_2",
   "ready_at",
   "served_at",
+  "reject_section",
+  "reject_reason",
+  "column_break_3",
+  "rejected_by",
+  "rejected_at",
   "items_section",
   "items"
  ],
@@ -56,7 +64,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "New\nPreparing\nReady\nServed\nCancelled\nAcknowledged",
+   "options": "New\nPreparing\nReady\nServed\nCancelled\nRejected\nAcknowledged",
    "search_index": 1
   },
   {
@@ -93,6 +101,21 @@
    "options": "User"
   },
   {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Guest"
+  },
+  {
+   "fieldname": "promised_at",
+   "fieldtype": "Datetime",
+   "label": "Ready By"
+  },
+  {
+   "fieldname": "offline",
+   "fieldtype": "Check",
+   "label": "Taken Offline"
+  },
+  {
    "fieldname": "times_section",
    "fieldtype": "Section Break",
    "label": "Times"
@@ -123,6 +146,31 @@
    "label": "Served At"
   },
   {
+   "fieldname": "reject_section",
+   "fieldtype": "Section Break",
+   "label": "Rejection"
+  },
+  {
+   "fieldname": "reject_reason",
+   "fieldtype": "Data",
+   "label": "Reject Reason"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rejected_by",
+   "fieldtype": "Link",
+   "label": "Rejected By",
+   "options": "User"
+  },
+  {
+   "fieldname": "rejected_at",
+   "fieldtype": "Datetime",
+   "label": "Rejected At"
+  },
+  {
    "fieldname": "items_section",
    "fieldtype": "Section Break",
    "label": "Items"
@@ -137,7 +185,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto KOT",

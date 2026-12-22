@@ -1,5 +1,8 @@
 <template>
 	<Sheet :title="dish.name" :subtitle="dish.is_combo ? 'Combo' : dish.course" @close="$emit('close')">
+		<div v-if="combos.length" class="option-grid one">
+			<button v-for="row in combos" :key="row.combo.item" type="button" class="option upsell" @click="$emit('combo', row)"><Icon name="plus" /><span class="grow">Make it a {{ row.combo.name }}<small>{{ row.with }}</small></span><b>{{ $money(online && row.combo.online_price ? row.combo.online_price : row.combo.price) }}</b></button>
+		</div>
 		<p v-if="included.length" class="hint">Always included: {{ included.join(", ") }}.</p>
 		<fieldset v-for="slot in choosable" :key="slot.slot" class="options">
 			<legend>{{ slot.slot }}<small :class="{ bad: tried && !picked[slot.slot] }">Choose one</small></legend>
@@ -59,6 +62,7 @@
 </template>
 
 <script>
+import { combosWith } from "./rules";
 import { boot, state } from "./store";
 
 const MAX_ADDONS = 20;
@@ -66,20 +70,22 @@ const MAX_ADDONS = 20;
 /** Picks the parts of a combo, add-ons, a note and a person for one dish. Used for new and changed lines. */
 export default {
 	props: {
+		/** A combo slot choice that is already made. */
+		preset: { type: String, default: "" },
 		dish: { type: Object, required: true },
 		line: { type: Object, default: null },
 		online: Boolean,
 		person: { type: Number, default: 0 },
 		people: { type: Array, default: () => [] },
 	},
-	emits: ["close", "save"],
+	emits: ["close", "combo", "save"],
 	data() {
 		const picked = {};
 		const chosen = {};
 		const parts = this.line?.parts || [];
 		for (const slot of this.dish.slots) {
 			const before = parts.find((part) => slot.choices.some((row) => row.name === part.choice));
-			picked[slot.slot] = before?.choice || (slot.choices.length === 1 ? slot.choices[0].name : null);
+			picked[slot.slot] = before?.choice || slot.choices.find((row) => row.name === this.preset)?.name || (slot.choices.length === 1 ? slot.choices[0].name : null);
 			if (before) chosen[slot.slot] = Object.fromEntries(before.addons.map((row) => [row.addon, row.count]));
 		}
 		if (this.line && !this.dish.is_combo) chosen[""] = Object.fromEntries((this.line.addons || []).map((row) => [row.addon, row.count]));
@@ -94,6 +100,9 @@ export default {
 		};
 	},
 	computed: {
+		combos() {
+			return this.line ? [] : combosWith(this.dish);
+		},
 		choosable() {
 			return this.dish.slots.filter((slot) => slot.choices.length > 1);
 		},

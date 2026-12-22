@@ -14,6 +14,7 @@ def bill_view(bill):
 		"subtotal": bill.subtotal,
 		"discount": bill.discount,
 		"service_charge": bill.service_charge,
+		"delivery_charge": bill.delivery_charge,
 		"tax": bill.tax,
 		"rounding": bill.rounding,
 		"total": bill.total,

@@ -3,8 +3,8 @@ from frappe import _
 from frappe.utils import add_to_date, cint, cstr
 
 from resto_pos import billing, choices, kitchen, orders
-from resto_pos.permissions import can, require
-from resto_pos.utils import api, now_datetime, parse, seconds_since
+from resto_pos.permissions import can, matrix, require
+from resto_pos.utils import api, day_bounds, now_datetime, parse, seconds_since
 
 PAGE = 60
 
@@ -32,6 +32,13 @@ def view(order, usage=None, tickets=None):
 		"channel": order.channel,
 		"channel_ref": order.channel_ref,
 		"notes": order.notes,
+		"promised_at": str(order.promised_at)[:16] if order.promised_at else None,
+		"delivery_mode": order.delivery_mode,
+		"delivery_charge": order.delivery_charge,
+		"rider": order.rider,
+		"alert": order.alert,
+		"offline_ref": order.offline_ref,
+		"opened_at": str(order.opened_at)[:16],
 		"open_seconds": seconds_since(frappe.utils.get_datetime(order.opened_at), now),
 		"discount_type": order.discount_type,
 		"discount_value": order.discount_value,
@@ -48,6 +55,8 @@ def view(order, usage=None, tickets=None):
 				"seat": row.seat,
 				"notes": row.notes,
 				"status": row.kitchen_status,
+				"reason": row.cancel_reason if row.kitchen_status == "Cancelled" else None,
+				"rejected": row.rejected,
 				"free": orders.free_qty(row),
 				"paid": row.paid_qty,
 				"details": choices.details(order, row),
@@ -78,6 +87,8 @@ def ticket_view(ticket):
 		"order_type": ticket.order_type,
 		"table_no": ticket.table_no,
 		"party": ticket.party,
+		"customer_name": ticket.customer_name,
+		"promised_at": str(ticket.promised_at)[11:16] if ticket.promised_at else None,
 		"sent_at": str(ticket.sent_at),
 		"items": [
 			{
@@ -101,9 +112,17 @@ def get_order(name):
 @api("take_order", write=True)
 def submit(details=None, order=None, lines=None, send=1, reservation=None):
 	"""Create an order or add dishes to one, then send it to the kitchen unless it is only held."""
-	details, lines = parse(details, {}), parse(lines, [])
+	return place(parse(details, {}), parse(lines, []), order, cint(send), reservation)
+
+
+def place(details, lines, order=None, send=True, reservation=None, offline=None):
 	if order:
-		document = orders.load(order)
+		document = orders.load(order, allow_closed=bool(offline))
+		if document.status not in orders.OPEN:
+			known = {row.client_id for row in document.items if row.client_id}
+			if all(line.get("client_id") in known for line in lines):
+				return view(document)  # the answer to an earlier try was lost
+			frappe.throw(_("Order {0} was closed on another device.").format(document.token))
 		orders.set_customer(document, details)
 		if cint(details.get("guests")):
 			document.guests = cint(details["guests"])
@@ -117,9 +136,9 @@ def submit(details=None, order=None, lines=None, send=1, reservation=None):
 			if document.status not in orders.OPEN:
 				return view(document)
 		else:
-			document = orders.new_order(details)
-	orders.add_lines(document, lines)
-	usage, tickets = orders.send(document) if cint(send) else ([], [])
+			document = orders.new_order(details, offline)
+	orders.add_lines(document, lines, offline=bool(offline))
+	usage, tickets = orders.send(document, offline) if send else ([], [])
 	orders.save(document)
 	if reservation:
 		seat_reservation(reservation, document)
@@ -136,16 +155,29 @@ def seat_reservation(name, order):
 
 
 @api("view_floor")
-def list_orders(order_type=None, state="open", search=None, start=0):
-	"""One page of orders. Search looks at the token, table, customer and channel number."""
+def list_orders(order_type=None, state="open", search=None, start=0, from_date=None, to_date=None, status=None):
+	"""One page of orders. Search looks at the token, table, customer and channel number.
+
+	`state` "closed" goes back one day, or as far as wanted for staff who may see the history.
+	"""
 	conditions, values = [], {"start": cint(start), "page": PAGE + 1, "open": orders.OPEN}
+	summary = None
 	if state == "open":
 		conditions.append("o.status in %(open)s")
 	else:
-		conditions.append("o.status in ('Completed', 'Cancelled')")
-		if not search:
+		if status in ("Completed", "Cancelled"):
+			conditions.append("o.status = %(status)s")
+			values["status"] = status
+		else:
+			conditions.append("o.status in ('Completed', 'Cancelled')")
+		values["since"] = add_to_date(now_datetime(), days=-1, as_datetime=True)
+		if not can("view_history"):
 			conditions.append("o.opened_at >= %(since)s")
-			values["since"] = add_to_date(now_datetime(), days=-1, as_datetime=True)
+		elif from_date and to_date and not search:
+			values["since"], values["until"] = day_bounds(from_date, to_date)
+			conditions.append("o.opened_at >= %(since)s and o.opened_at < %(until)s")
+		elif not search:
+			conditions.append("o.opened_at >= %(since)s")
 	if order_type:
 		conditions.append("o.order_type = %(order_type)s")
 		values["order_type"] = order_type
@@ -155,13 +187,14 @@ def list_orders(order_type=None, state="open", search=None, start=0):
 		values["token"] = cint(text) or -1
 		conditions.append(
 			"""(o.token = %(token)s or o.table_no like %(like)s or o.customer_name like %(like)s
-			or o.phone like %(like)s or o.channel_ref like %(like)s)"""
+			or o.phone like %(like)s or o.channel_ref like %(like)s or o.offline_ref like %(like)s)"""
 		)
 	where = " and ".join(conditions)
 	now = now_datetime()
 	rows = frappe.db.sql(
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
-			o.customer_name, o.channel, o.channel_ref, o.total, o.opened_at,
+			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
+			o.alert, o.rider, o.cancel_reason,
 			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i
@@ -173,14 +206,60 @@ def list_orders(order_type=None, state="open", search=None, start=0):
 		as_dict=True,
 	)
 	for row in rows:
-		row.open_seconds = seconds_since(row.pop("opened_at"), now)
+		row.promised_in = int((row.promised_at - now).total_seconds()) if row.promised_at else None
+		row.promised_at = str(row.promised_at)[:16] if row.promised_at else None
+		row.open_seconds = seconds_since(row.opened_at, now)
+		row.opened_at = str(row.opened_at)[:16]
 		row.waiting_seconds = seconds_since(row.pop("waiting_since"), now)
 	counts = dict(
 		frappe.db.sql(
 			"select order_type, count(*) from `tabResto Order` where status in %s group by order_type", [orders.OPEN]
 		)
 	)
-	return {"orders": rows[:PAGE], "more": len(rows) > PAGE, "counts": counts}
+	if state != "open" and not cint(start):
+		summary = frappe.db.sql(
+			f"""select count(*) as orders, coalesce(sum(if(o.status = 'Completed', o.total, 0)), 0) as total,
+				coalesce(sum(o.status = 'Cancelled'), 0) as cancelled
+			from `tabResto Order` o where {where}""",
+			values,
+			as_dict=True,
+		)[0]
+	return {"orders": rows[:PAGE], "more": len(rows) > PAGE, "counts": counts, "summary": summary}
+
+
+@api("take_order", write=True)
+def clear_alert(order):
+	"""The captain has read what the kitchen turned down."""
+	document = orders.load(order, allow_closed=True)
+	document.alert = None
+	orders.save(document)
+	return view(document)
+
+
+@api("move_order")
+def get_captains():
+	"""Staff who can take over an order."""
+	return frappe.db.sql(
+		"""select distinct u.name, u.full_name from `tabUser` u
+		join `tabHas Role` r on r.parent = u.name and r.parenttype = 'User'
+		where u.enabled = 1 and r.role in %s order by u.full_name""",
+		[tuple(matrix()["take_order"]) or ("",)],
+		as_dict=True,
+	)
+
+
+@api("move_order", write=True)
+def set_captain(order, captain):
+	"""Hand an order to another captain, for example at the end of a shift."""
+	if captain not in {row.name for row in get_captains()}:
+		frappe.throw(_("Choose someone who can take orders."))
+	document = orders.load(order)
+	document.captain = captain
+	orders.save(document)
+	frappe.db.set_value(
+		"Resto KOT", {"resto_order": order, "status": ["in", kitchen.ACTIVE]}, "captain", captain
+	)
+	return view(document)
 
 
 @api("take_order", write=True)
@@ -241,6 +320,10 @@ def split_order(order, picks, table=None, target=None):
 				"share": 1,
 				"channel": source.channel,
 				"customer_name": source.customer_name,
+				"phone": source.phone,
+				"address": source.address,
+				"delivery_mode": source.delivery_mode,
+				"channel_ref": source.channel_ref,
 				"guests": len({cint(pick.get("seat")) for pick in picks}) or 1,
 			}
 		)
@@ -287,10 +370,25 @@ def find_customers(text):
 	text = cstr(text).strip()
 	if len(text) < 3 or not can("take_order"):
 		return []
-	return frappe.db.sql(
-		"""select customer_name, phone, max(address) as address from `tabResto Order`
+	guests = frappe.db.sql(
+		"""select customer_name, phone, max(address) as address, count(*) as visits,
+			date(max(opened_at)) as last_visit
+		from `tabResto Order`
 		where (phone like %(text)s or customer_name like %(text)s) and customer_name is not null
+			and status != 'Cancelled'
 		group by customer_name, phone order by max(opened_at) desc limit 6""",
 		{"text": f"{text}%"},
 		as_dict=True,
 	)
+	for guest in guests:
+		guest.last_visit = str(guest.last_visit)
+		guest.favourites = [
+			row[0]
+			for row in frappe.db.sql(
+				"""select max(i.item_name) from `tabResto Order` o join `tabResto Order Item` i on i.parent = o.name
+				where o.customer_name = %s and o.phone <=> %s and i.kitchen_status != 'Cancelled' and i.is_part = 0
+				group by i.item order by sum(i.qty) desc limit 3""",
+				(guest.customer_name, guest.phone),
+			)
+		]
+	return guests

@@ -1,0 +1,10 @@
+{
+	"name": "Resto POS",
+	"short_name": "Resto POS",
+	"start_url": "/resto",
+	"scope": "/resto",
+	"display": "standalone",
+	"background_color": "#0F3D3E",
+	"theme_color": "#0F3D3E",
+	"icons": [{ "src": "/assets/resto_pos/images/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

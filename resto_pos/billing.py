@@ -41,7 +41,7 @@ def tax_rows(pos=None):
 	]
 
 
-def totals(subtotal, order_type, discount=0):
+def totals(subtotal, order_type, discount=0, delivery=0):
 	"""Everything between the dish prices and the amount to pay."""
 	conf = settings()
 	discount = money(min(max(discount, 0), subtotal))
@@ -54,7 +54,8 @@ def totals(subtotal, order_type, discount=0):
 	service = 0
 	if order_type == "Dine In":
 		service = money(after * flt(conf.service_charge_percent) / 100)
-	exact = money(after + extra_tax + service)
+	delivery = money(delivery)
+	exact = money(after + extra_tax + service + delivery)
 	total, step = exact, flt(conf.round_total_to)
 	if step > 0:
 		total = money(int(exact / step + 0.5) * step)
@@ -62,6 +63,7 @@ def totals(subtotal, order_type, discount=0):
 		"subtotal": money(subtotal),
 		"discount": discount,
 		"service_charge": service,
+		"delivery_charge": delivery,
 		"tax": tax,
 		"rounding": money(total - exact),
 		"total": total,
@@ -77,7 +79,23 @@ def order_discount(order, subtotal):
 
 
 def order_totals(order):
-	return totals(flt(order.total), order.order_type, order_discount(order, flt(order.total)))
+	total = flt(order.total)
+	delivery = flt(order.delivery_charge) if total else 0
+	return totals(total, order.order_type, order_discount(order, total), delivery)
+
+
+def order_delivery(order, subtotal):
+	"""The part of the delivery charge that belongs on a new bill, by its share of what is still open."""
+	if not flt(order.delivery_charge):
+		return 0
+	charged = sum(
+		flt(charge)
+		for charge in frappe.get_all(
+			"Resto Bill", {"resto_order": order.name, "status": ["!=", "Unpaid"]}, pluck="delivery_charge"
+		)
+	)
+	open_total = sum(qty * flt(row.rate) for row, qty in open_lines(order))
+	return max(0, flt(order.delivery_charge) - charged) * subtotal / open_total if open_total else 0
 
 
 def set_discount(order, kind, value, reason):
@@ -201,7 +219,12 @@ def make_bill(order, label, picks):
 			"token": order.token,
 			"table_no": order.table_no,
 			"business_date": business_date(),
-			**totals(subtotal, order.order_type, order_discount(order, subtotal)),
+			**totals(
+				subtotal,
+				order.order_type,
+				order_discount(order, subtotal),
+				order_delivery(order, subtotal),
+			),
 		}
 	)
 	bill.flags.ignore_permissions = True
@@ -228,8 +251,11 @@ def ensure_bills(order):
 # Paying
 
 
-def pay(order, bill_name, payments):
-	"""Take one or more payments on a bill. Returns the bill and any new kitchen tickets."""
+def pay(order, bill_name, payments, moment=None):
+	"""Take one or more payments on a bill. Returns the bill and any new kitchen tickets.
+
+	`moment` is when an offline device took the money.
+	"""
 	bill = lock("Resto Bill", bill_name)
 	if bill.resto_order != order.name:
 		frappe.throw(_("That bill belongs to another order."))
@@ -242,7 +268,7 @@ def pay(order, bill_name, payments):
 
 	shift = current_shift()
 	modes = {row.mode_of_payment for row in profile().payments}
-	now = now_datetime()
+	now = moment or now_datetime()
 	for row in payments:
 		mode, amount = row.get("mode"), money(row.get("amount"))
 		if mode not in modes:
@@ -296,19 +322,12 @@ def settle(order, bill, now):
 			{
 				"cashier": frappe.session.user,
 				"paid_at": now,
-				"business_date": business_date(),
+				"business_date": business_date(now),
 				"invoice_status": "Pending" if flt(bill.total) or flt(bill.subtotal) else "Not Required",
 			}
 		)
 		if settings().deduct_on == "Payment":
-			stock.record(
-				order.name,
-				[
-					stock_line(cooked, flt(cooked.qty) * flt(line.qty) / flt(rows[line.order_item].qty))
-					for line in bill.items
-					for cooked in choices.cooked_rows(order, rows[line.order_item])
-				],
-			)
+			stock.record(order.name, billed_ingredients(order, bill))
 	bill.flags.ignore_permissions = True
 	bill.save()
 	ready = [row for row in order.items if row.kitchen_status == "Ready" and not row.is_combo]
@@ -323,6 +342,16 @@ def settle(order, bill, now):
 
 		queue_invoice(bill.name)
 	return bill, tickets
+
+
+def billed_ingredients(order, bill):
+	rows = {row.name: row for row in order.items}
+	return [
+		stock_line(cooked, flt(cooked.qty) * flt(line.qty) / flt(rows[line.order_item].qty))
+		for line in bill.items
+		if line.order_item in rows
+		for cooked in choices.cooked_rows(order, rows[line.order_item])
+	]
 
 
 def settle_free_bill(order, bill_name):
@@ -350,12 +379,19 @@ def current_shift(required=None):
 
 
 def refund(bill_name, reason):
-	"""Give back a whole paid bill. The money leaves the drawer of the person refunding."""
+	"""Give back everything paid on a bill. The money leaves the drawer of the person refunding.
+
+	While the order is still open its dishes can be billed again, for example without the one the
+	kitchen turned down.
+	"""
+	order = lock("Resto Order", frappe.db.get_value("Resto Bill", bill_name, "resto_order"))
 	bill = lock("Resto Bill", bill_name)
-	if bill.status != "Paid":
-		frappe.throw(_("Only a paid bill can be refunded."))
+	if bill.status not in ("Paid", "Partly Paid"):
+		frappe.throw(_("Only a bill with payments can be refunded."))
 	if not cstr(reason).strip():
 		frappe.throw(_("Enter a reason for the refund."))
+	if order.status in orders.OPEN:
+		release_dishes(order, bill)
 	bill.update(
 		{
 			"status": "Refunded",
@@ -375,5 +411,20 @@ def refund(bill_name, reason):
 		queue_invoice(bill.name)
 	notify("payment", order=bill.resto_order)
 	return bill
+
+
+def release_dishes(order, bill):
+	"""Put the dishes of a bill back on the open part of the order."""
+	was_paid = bill.status == "Paid"
+	if was_paid and settings().deduct_on == "Payment":
+		stock.record(order.name, billed_ingredients(order, bill), direction=-1)
+	rows = {row.name: row for row in order.items}
+	for line in bill.items:
+		row = rows.get(line.order_item)
+		if row:
+			row.billed_qty = max(0, flt(row.billed_qty) - flt(line.qty))
+			if was_paid:
+				row.paid_qty = max(0, flt(row.paid_qty) - flt(line.qty))
+	orders.save(order, kind="payment")
 
 

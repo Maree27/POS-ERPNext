@@ -1,7 +1,8 @@
 import frappe
-from frappe.utils import cint
+from frappe.utils import cint, now_datetime
 
 from resto_pos import shifts
+from resto_pos.orders import OPEN
 from resto_pos.permissions import can, require
 from resto_pos.utils import api, parse
 
@@ -30,13 +31,59 @@ def view(shift):
 
 @api("run_shift")
 def get_shifts():
-	"""My open shift, and for supervisors everyone's recent shifts."""
+	"""My shifts, and for supervisors everyone's recent shifts."""
 	mine = frappe.db.get_value("Resto Shift", {"cashier": frappe.session.user, "status": "Open"})
 	result = {"mine": view(frappe.get_doc("Resto Shift", mine)) if mine else None, "team": []}
 	if can("approve_shift"):
 		names = frappe.get_all("Resto Shift", pluck="name", order_by="opened_at desc", limit=30)
 		result["team"] = [view(frappe.get_doc("Resto Shift", name)) for name in names]
+	else:
+		names = frappe.get_all(
+			"Resto Shift",
+			{"cashier": frappe.session.user, "status": ["!=", "Open"]},
+			pluck="name",
+			order_by="opened_at desc",
+			limit=15,
+		)
+		result["past"] = [view(frappe.get_doc("Resto Shift", name)) for name in names]
+	result["open_orders"] = frappe.db.count("Resto Order", {"status": ["in", OPEN]})
 	return result
+
+
+@api("run_shift")
+def report(shift):
+	"""What was sold and paid in one shift, for the closing report."""
+	document = frappe.get_doc("Resto Shift", shift)
+	if document.cashier != frappe.session.user:
+		require("approve_shift")
+	bills = frappe.db.sql(
+		"""select b.name, b.token, b.label, b.order_type, b.table_no, b.total, b.discount, b.tax,
+			b.service_charge, b.delivery_charge, b.status, b.resto_order, sum(p.amount) as taken
+		from `tabResto Bill` b join `tabResto Bill Payment` p on p.parent = b.name
+		where p.shift = %s group by b.name order by min(p.paid_at)""",
+		shift,
+		as_dict=True,
+	)
+	types = {}
+	for bill in bills:
+		row = types.setdefault(bill.order_type, {"order_type": bill.order_type, "bills": 0, "taken": 0})
+		row["bills"] += 1
+		row["taken"] += bill.taken
+	refunds = frappe.db.sql(
+		"select count(*), coalesce(sum(paid), 0) from `tabResto Bill` where refund_shift = %s and status = 'Refunded'",
+		shift,
+	)[0]
+	sold = [bill for bill in bills if bill.status != "Refunded"]
+	return {
+		**view(document),
+		"printed_at": str(now_datetime())[:16],
+		"bills": bills,
+		"types": list(types.values()),
+		"taken": sum(bill.taken for bill in bills),
+		"discount": sum(bill.discount for bill in sold),
+		"tax": sum(bill.tax for bill in sold),
+		"refunds": {"count": refunds[0], "amount": refunds[1]},
+	}
 
 
 @api("run_shift", write=True)

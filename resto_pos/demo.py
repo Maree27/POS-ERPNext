@@ -161,7 +161,18 @@ def create(password, company=None):
 	profile = make_profile(company)
 	make_menu(company, profile)
 	settings = frappe.get_single("Resto Settings")
-	settings.update({"pos_profile": profile.name, "restaurant_name": "Saffron & Smoke"})
+	settings.update(
+		{
+			"pos_profile": profile.name,
+			"restaurant_name": "Saffron & Smoke",
+			"delivery_charge": 150,
+			"expenses": [
+				{"expense": "Rent", "expense_group": "Other", "basis": "Per Day", "amount": 5000},
+				{"expense": "Gas and packaging", "expense_group": "Direct", "basis": "Percent of Sales", "amount": 4},
+				{"expense": "Salaries", "expense_group": "Staff", "basis": "Per Day", "amount": 9000},
+			],
+		}
+	)
 	settings.save()
 	make_floor()
 	for channel, commission in (("Foodpanda", 25), ("Website", 0), ("WhatsApp", 0)):

@@ -11,6 +11,7 @@
   "column_break_1",
   "table_no",
   "party",
+  "home_table",
   "guests",
   "captain",
   "column_break_2",
@@ -21,15 +22,21 @@
   "customer",
   "customer_name",
   "phone",
+  "promised_at",
+  "offline_ref",
   "column_break_3",
   "channel",
   "channel_ref",
   "address",
+  "delivery_mode",
+  "delivery_charge",
+  "rider",
   "items_section",
   "items",
   "total_section",
   "notes",
   "cancel_reason",
+  "alert",
   "column_break_4",
   "total",
   "discount_type",
@@ -94,6 +101,12 @@
    "label": "Party"
   },
   {
+   "fieldname": "home_table",
+   "fieldtype": "Data",
+   "label": "Joined From Table",
+   "read_only": 1
+  },
+  {
    "default": "1",
    "fieldname": "guests",
    "fieldtype": "Int",
@@ -148,6 +161,17 @@
    "label": "Phone"
   },
   {
+   "fieldname": "promised_at",
+   "fieldtype": "Datetime",
+   "label": "Ready By"
+  },
+  {
+   "fieldname": "offline_ref",
+   "fieldtype": "Data",
+   "label": "Offline Number",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_3",
    "fieldtype": "Column Break"
   },
@@ -167,6 +191,23 @@
    "fieldname": "address",
    "fieldtype": "Small Text",
    "label": "Delivery Address"
+  },
+  {
+   "fieldname": "delivery_mode",
+   "fieldtype": "Select",
+   "label": "Handover",
+   "options": "Pickup\nDelivery",
+   "default": "Pickup"
+  },
+  {
+   "fieldname": "delivery_charge",
+   "fieldtype": "Currency",
+   "label": "Delivery Charge"
+  },
+  {
+   "fieldname": "rider",
+   "fieldtype": "Data",
+   "label": "Rider"
   },
   {
    "fieldname": "items_section",
@@ -192,6 +233,12 @@
    "fieldname": "cancel_reason",
    "fieldtype": "Data",
    "label": "Cancel Reason"
+  },
+  {
+   "fieldname": "alert",
+   "fieldtype": "Small Text",
+   "label": "Kitchen Alert",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_4",
@@ -238,7 +285,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Order",

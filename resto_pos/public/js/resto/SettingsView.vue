@@ -7,6 +7,13 @@
 				<div class="switch-row"><span class="grow"><b>Dark screen</b><small>Easier on the eyes in a dim room</small></span><button class="switch" role="switch" :aria-checked="state.theme === 'dark'" aria-label="Dark screen" @click="setTheme(state.theme === 'dark' ? 'light' : 'dark')"><i></i></button></div>
 				<div v-for="row in prints" :key="row.key" class="switch-row"><span class="grow"><b>{{ row.label }}</b><small>{{ row.hint }}</small></span><button class="switch" role="switch" :aria-checked="row.on" :aria-label="row.label" @click="flip(row)"><i></i></button></div>
 			</section>
+			<section v-if="$can('edit_settings') || $can('manage_staff')" class="panel">
+				<h2>People</h2>
+				<div class="menu-list">
+					<button v-if="$can('manage_staff')" @click="go('staff')"><Icon name="people" /><span class="grow"><b>Staff</b><small>Add people and give them a role</small></span></button>
+					<button v-if="$can('edit_settings')" @click="go('permissions')"><Icon name="check" /><span class="grow"><b>Permissions</b><small>What each role may do</small></span></button>
+				</div>
+			</section>
 			<section v-if="$can('edit_settings')" class="panel">
 				<h2>Restaurant</h2>
 				<div class="menu-list">
@@ -18,6 +25,8 @@
 				<h2>{{ boot.user.full_name }}</h2>
 				<p class="muted">{{ boot.user.name }}</p>
 				<p class="muted">{{ state.live ? "Live updates are on." : "Live updates are not reachable. Screens refresh every few seconds." }}</p>
+				<p class="muted">{{ state.worker ? "This device can open the POS without a connection." : "To work without a connection, open the POS over https once and leave it open for a minute." }}</p>
+				<p v-if="outbox.rows.length" class="bad">Some orders are still waiting on this device. Stay signed in until they are sent.</p>
 				<button class="btn" @click="logout"><Icon name="leave" />Sign out</button>
 			</section>
 		</div>
@@ -25,13 +34,15 @@
 </template>
 
 <script>
-import { boot, go, read, setTheme, state, write } from "./store";
+import { boot, go, read, setTheme, state, toast, write } from "./store";
+import { forgetDevice, outbox } from "./offline";
 
 export default {
 	data() {
 		return {
 			boot,
 			state,
+			outbox,
 			prints: [
 				{ key: "print-kot", label: "Print kitchen tickets when sending", hint: "For kitchens without a screen" },
 				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper" },
@@ -43,7 +54,6 @@ export default {
 				{ href: "/desk/resto-settings", icon: "settings", label: "Rules", hint: "Timers, stock, service charge, receipt" },
 				{ href: "/desk/resto-kitchen-station", icon: "kitchen", label: "Kitchen stations", hint: "Own timer limits for each station" },
 				{ href: "/desk/resto-online-channel", icon: "globe", label: "Online channels", hint: "Foodpanda, website, WhatsApp" },
-				{ href: "/desk/user", icon: "people", label: "Staff", hint: "Give users their restaurant role" },
 			],
 		};
 	},
@@ -55,6 +65,8 @@ export default {
 			write(row.key, row.on);
 		},
 		async logout() {
+			if (!state.online) return toast("Sign out when you are back online.", "bad");
+			forgetDevice();
 			await fetch("/api/method/logout", { method: "POST", headers: { "X-Frappe-CSRF-Token": window.csrf_token } }).catch(() => {});
 			location.href = "/login?redirect-to=/resto";
 		},

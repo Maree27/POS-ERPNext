@@ -46,7 +46,7 @@
 						<template v-else>New order</template>
 					</p>
 				</div>
-				<button v-if="order && isOpen" class="icon-btn" aria-label="More actions" @click="sheet = 'actions'"><Icon name="more" /></button>
+				<button v-if="order && isOpen && !order.local && !order.outline" class="icon-btn" aria-label="More actions" @click="sheet = 'actions'"><Icon name="more" /></button>
 			</header>
 
 			<ol v-if="order" class="steps" aria-label="Progress">
@@ -66,7 +66,12 @@
 			</button>
 
 			<div class="lines">
-				<div v-if="!groups.length" class="empty small">
+				<div v-if="order?.alert" class="call-out red" role="alert">
+					<p v-for="text in order.alert.split('\n')" :key="text"><b>{{ text }}</b></p>
+					<button v-if="$can('take_order') && !order.outline" class="btn" :disabled="busy" @click="act('orders.clear_alert', { order: order.name })">Got it, guest told</button>
+				</div>
+				<p v-if="order?.outline" class="hint boxed-hint">Earlier dishes of this order show when the connection is back. You can add more now.</p>
+				<div v-if="!groups.length && !order?.outline" class="empty small">
 					<h3>Nothing ordered yet</h3>
 					<p>{{ dineIn ? "Pick a person, then tap their dishes." : "Tap dishes to add them." }}</p>
 				</div>
@@ -79,15 +84,16 @@
 							<button :aria-label="`Add one ${line.item_name}`" @click="change(line, 1)"><Icon name="plus" /></button>
 						</div>
 						<b v-else class="line-qty">{{ $qty(line.qty) }}×</b>
-						<button class="line-main" :disabled="!line.draft && (!isOpen || line.status === 'Cancelled')" @click="line.draft ? edit(line) : (chosen = line)">
+						<button class="line-main" :disabled="!line.draft && (!isOpen || line.waiting || line.status === 'Cancelled')" @click="line.draft ? edit(line) : (chosen = line)">
 							<span>{{ line.item_name }}</span>
 							<small v-for="(text, index) in line.details" :key="index" class="detail">{{ text }}<em v-if="partStatus(line, index)">{{ partStatus(line, index) }}</em></small>
 							<small v-if="line.notes">{{ line.notes }}</small>
+							<small v-if="line.reason" class="bad">{{ line.rejected ? "Kitchen: " : "" }}{{ line.reason }}</small>
 							<small v-if="line.draft && !line.notes" class="add-note">{{ canExtend(line) ? "Change or add note" : "Add note" }}</small>
 						</button>
 						<div class="line-end">
 							<b>{{ $money(line.amount) }}</b>
-							<span v-if="!line.draft" class="pill" :class="line.status">{{ line.paid >= line.qty && line.status !== "Cancelled" ? "Paid" : LABEL[line.status] }}</span>
+							<span v-if="!line.draft" class="pill" :class="line.status">{{ line.waiting ? "On this device" : line.rejected ? "Rejected" : line.paid >= line.qty && line.status !== "Cancelled" ? "Paid" : LABEL[line.status] }}</span>
 						</div>
 					</div>
 				</section>
@@ -98,6 +104,7 @@
 					<template v-if="order && !cart.length">
 						<div v-if="order.totals.discount"><dt>Discount</dt><dd>−{{ $money(order.totals.discount) }}</dd></div>
 						<div v-if="order.totals.service_charge"><dt>Service charge</dt><dd>{{ $money(order.totals.service_charge) }}</dd></div>
+						<div v-if="order.totals.delivery_charge"><dt>Delivery</dt><dd>{{ $money(order.totals.delivery_charge) }}</dd></div>
 						<div v-if="order.totals.tax"><dt>Tax</dt><dd>{{ $money(order.totals.tax) }}</dd></div>
 					</template>
 					<div class="sum"><dt>{{ cart.length ? "Dishes so far" : "Total" }}</dt><dd>{{ $money(grandTotal) }}</dd></div>
@@ -109,19 +116,27 @@
 					</template>
 					<template v-else-if="order">
 						<button v-if="held" class="btn primary grow" :disabled="busy" @click="submit(true)"><Icon name="fire" />Send held dishes</button>
-						<button v-if="hasReady && $can('serve')" class="btn good grow" :disabled="busy" @click="serve"><Icon name="check" />{{ dineIn ? "Mark served" : "Hand over" }}</button>
-						<button v-if="order.items.length && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="sheet = 'checkout'"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
-						<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
+						<template v-if="order.local || order.waiting">
+							<button v-if="order.local && order.status === 'In Kitchen' && $can('serve')" class="btn good grow" @click="finishHere"><Icon name="check" />{{ dineIn ? "Mark served" : "Hand over" }}</button>
+							<button v-if="canPayHere" class="btn primary grow" @click="sheet = 'offline-pay'"><Icon name="card" />Bill and pay</button>
+							<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid, waiting to be sent.</p>
+						</template>
+						<template v-else>
+							<button v-if="hasReady && $can('serve')" class="btn good grow" :disabled="busy" @click="serve"><Icon name="check" />{{ dineIn ? "Mark served" : "Hand over" }}</button>
+							<button v-if="order.items.some((row) => row.status !== 'Cancelled') && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="openBill"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
+							<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
+						</template>
 					</template>
 				</div>
 				<div v-else-if="order" class="foot-actions">
 					<span class="pill" :class="order.status">{{ order.status }}</span>
-					<button v-if="order.status === 'Completed'" class="btn grow" @click="sheet = 'checkout'"><Icon name="orders" />Bills and receipts</button>
+					<button v-if="order.status === 'Completed' && !order.local" class="btn grow" @click="sheet = 'checkout'"><Icon name="orders" />Bills and receipts</button>
+					<button v-if="!dineIn && !order.local && $can('take_order')" class="btn grow" @click="orderAgain"><Icon name="plus" />Order again</button>
 				</div>
 			</footer>
 		</aside>
 
-		<DishSheet v-if="picking" :key="picking.line?.client_id || picking.dish.item" :dish="picking.dish" :line="picking.line" :online="info.order_type === 'Online'" :person="dineIn ? person : 0" :people="dineIn ? people : []" @close="picking = null" @save="keepPicked" />
+		<DishSheet v-if="picking" :key="picking.line?.client_id || picking.dish.item + (picking.preset || '')" :dish="picking.dish" :line="picking.line" :online="info.order_type === 'Online'" :person="dineIn ? person : 0" :people="dineIn ? people : []" :preset="picking.preset" @close="picking = null" @combo="(row) => (picking = { dish: row.combo, line: null, preset: row.choice })" @save="keepPicked" />
 
 		<Sheet v-if="chosen" :title="`${$qty(chosen.qty)}× ${chosen.item_name}`" :subtitle="LABEL[chosen.status]" @close="chosen = null">
 			<ul v-if="chosen.details.length" class="plain"><li v-for="(text, index) in chosen.details" :key="index">{{ text }}<b v-if="chosen.parts[index]">{{ LABEL[chosen.parts[index].status] }}</b></li></ul>
@@ -140,7 +155,9 @@
 			<div class="menu-list">
 				<button v-if="dineIn && $can('move_order')" @click="sheet = 'move'"><Icon name="move" />Move to another table</button>
 				<button v-if="order.items.length" @click="sheet = 'split'"><Icon name="split" />Split dishes into another order</button>
+				<button v-if="dineIn && $can('move_order')" @click="go('floor', order.table_no)"><Icon name="floor" />Join, split or share the table</button>
 				<button v-if="$can('move_order')" @click="sheet = 'merge'"><Icon name="link" />Merge into another order</button>
+				<button v-if="$can('move_order')" @click="pickCaptain"><Icon name="people" />Change captain</button>
 				<button @click="sheet = 'guest'"><Icon name="people" />Guest details</button>
 				<button @click="reprint"><Icon name="print" />Print kitchen tickets</button>
 				<button v-if="$can('void_sent') || !order.items.some((row) => row.status !== 'New')" class="danger" @click="sheet = 'cancel'"><Icon name="trash" />Cancel order</button>
@@ -152,9 +169,18 @@
 		<Sheet v-if="sheet === 'guest'" title="Guest details" @close="sheet = null">
 			<label v-if="dineIn">Number of guests<input v-model.number="guest.guests" type="number" min="1" inputmode="numeric" /></label>
 			<GuestForm v-model="guest" />
+			<p v-if="tried && missing(guest)" class="bad" role="alert">{{ missing(guest) }}</p>
 			<template #actions><button class="btn primary wide" @click="saveGuest">Save</button></template>
 		</Sheet>
 		<MoveSheet v-if="['move', 'split', 'merge'].includes(sheet)" :mode="sheet" :order="order" @close="sheet = null" @done="moved" />
+		<Sheet v-if="sheet === 'captain'" title="Who takes over?" @close="sheet = null">
+			<div class="menu-list"><button v-for="row in captains" :key="row.name" :class="{ on: row.full_name === order.captain }" @click="setCaptain(row.name)">{{ row.full_name }}</button></div>
+		</Sheet>
+		<OfflinePay v-if="sheet === 'offline-pay'" :order="order" @close="sheet = null" @paid="paidHere" />
+		<Sheet v-if="state.kept" title="Saved on this device" :subtitle="`Number ${state.kept[0].token}`" @close="state.kept = null">
+			<p>The kitchen screen gets this order when the connection is back. Until then, print the ticket or tell the kitchen.</p>
+			<template #actions><div class="foot-actions"><button class="btn grow" @click="state.kept = null">Close</button><button class="btn primary grow" @click="printKept"><Icon name="print" />Print kitchen ticket</button></div></template>
+		</Sheet>
 		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" @close="closeCheckout" @update="order = $event" />
 
 		<Sheet v-if="usage" title="Sent to the kitchen" subtitle="Recipe stock after this order" @close="usage = null">
@@ -172,13 +198,16 @@
 </template>
 
 <script>
-import { ageing, attempt, boot, call, can, go, loadMenu, onChange, read, state, toast, uid, write } from "./store";
+import { ageing, answeredAt, attempt, boot, call, can, go, loadMenu, onChange, read, state, toast, uid, write } from "./store";
+import { finishOffline, localOrder, onSent, outline, sentName, submitOffline, withWaiting } from "./offline";
 import { printTickets } from "./print";
+import { combosWith, missing } from "./rules";
 import CheckoutSheet from "./CheckoutSheet.vue";
 import DishArt from "./DishArt.vue";
 import DishSheet from "./DishSheet.vue";
 import GuestForm from "./GuestForm.vue";
 import MoveSheet from "./MoveSheet.vue";
+import OfflinePay from "./OfflinePay.vue";
 import ReasonForm from "./ReasonForm.vue";
 
 const LABEL = { New: "Held", Sent: "Sent", Preparing: "Cooking", Ready: "Ready", Served: "Served", Cancelled: "Cancelled" };
@@ -186,7 +215,7 @@ const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
 
 export default {
-	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, ReasonForm },
+	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, OfflinePay, ReasonForm },
 	props: { id: String },
 	data() {
 		return {
@@ -207,6 +236,8 @@ export default {
 			usage: null,
 			busy: false,
 			ticketOpen: false,
+			tried: false,
+			captains: [],
 			loadedAt: Date.now(),
 		};
 	},
@@ -230,7 +261,8 @@ export default {
 		},
 		guestLine() {
 			const row = this.info;
-			return [row.customer_name, row.phone, row.channel_ref && `Ref ${row.channel_ref}`].filter(Boolean).join(" · ") || "Add guest name and phone";
+			const by = row.promised_at && `Ready by ${row.promised_at.slice(11, 16)}`;
+			return [row.customer_name, row.phone, row.channel_ref && `Ref ${row.channel_ref}`, row.delivery_mode === "Delivery" && "Delivery", by].filter(Boolean).join(" · ") || "Add guest name and phone";
 		},
 		openFor() {
 			return ageing(this.order.open_seconds, this.loadedAt);
@@ -277,6 +309,11 @@ export default {
 		hasReady() {
 			return this.order?.items.some((row) => row.status === "Ready" || row.parts.some((part) => part.status === "Ready"));
 		},
+		/** Without a connection a whole bill can still be paid, when this device knows all of it. */
+		canPayHere() {
+			const order = this.order;
+			return can("take_payment") && order.payment_status === "Unpaid" && !order.outline && order.totals.total > 0;
+		},
 		steps() {
 			const at = STEPS.indexOf(this.order.status);
 			return STEPS.filter((name) => this.dineIn || name !== "Served").map((name) => {
@@ -287,35 +324,97 @@ export default {
 	},
 	watch: {
 		sheet(value) {
-			if (value === "guest") this.guest = { ...this.info };
+			if (value === "guest") {
+				this.guest = { ...this.info };
+				this.tried = false;
+			}
 		},
 	},
 	async created() {
 		if (this.id === "new") {
 			if (!this.draft) return go("floor");
 			write("draft", this.draft);
+			if (this.draft.again) this.fillAgain();
 		} else await this.load();
 		this.cart = read(this.cartKey, []);
+		this.stopSent = onSent(this.load);
 		this.person = this.dineIn && (this.info.guests || 1) > 1 ? 1 : 0;
 		this.stop = onChange(["order", "payment", "floor"], this.load);
 		loadMenu(true).catch((error) => {
-			state.menu = state.menu || read("menu-v2");
-			toast(error.message, "bad");
+			if (!state.menu) toast(error.message, "bad");
 		});
 	},
 	beforeUnmount() {
 		this.stop?.();
+		this.stopSent?.();
 	},
 	methods: {
 		async load() {
 			if (this.id === "new" || this.busy) return;
+			if (this.id.startsWith("local-")) return this.loadLocal();
 			try {
-				this.order = await call("orders.get_order", { name: this.id });
-				this.loadedAt = Date.now();
+				const order = await call("orders.get_order", { name: this.id });
+				this.loadedAt = answeredAt(order);
+				this.order = withWaiting(order);
 			} catch (error) {
+				const known = error.offline && outline(this.id);
+				if (known) {
+					this.order = withWaiting(known);
+					return;
+				}
 				toast(error.message, "bad");
 				if (!this.order && !error.offline) go("orders");
 			}
+		},
+		loadLocal() {
+			const id = this.id.slice(6);
+			const order = localOrder(id);
+			if (order) {
+				this.order = order;
+				this.loadedAt = order.opened;
+			} else if (sentName(id)) go("order", sentName(id));
+			else go("orders");
+		},
+		missing,
+		go,
+		/** Dishes of an earlier order, at today's prices. */
+		async fillAgain() {
+			await loadMenu().catch(() => {});
+			for (const row of this.draft.again) {
+				const dish = state.menu?.dishes.find((other) => other.item === row.item);
+				if (!dish || this.soldOut(dish) || dish.is_combo || dish.groups.length) toast(`${row.item_name}: please choose it again.`);
+				else this.add(dish, { qty: row.qty, rate: this.price(dish), seat: 0, notes: row.notes || "", addons: [], parts: [], details: [] });
+			}
+			this.draft = { ...this.draft, again: null };
+			write("draft", this.draft);
+		},
+		orderAgain() {
+			const { order_type, channel, customer_name, phone, address, delivery_mode, delivery_charge, items } = this.order;
+			const again = items.filter((row) => row.status !== "Cancelled").map(({ item, item_name, qty, notes }) => ({ item, item_name, qty, notes }));
+			state.draft = { order_type, channel, customer_name, phone, address, delivery_mode, delivery_charge, guests: 1, client_id: uid(), again };
+			go("order", "new");
+		},
+		openBill() {
+			this.sheet = this.canPayHere && !state.online ? "offline-pay" : "checkout";
+		},
+		async pickCaptain() {
+			this.captains = (await attempt("orders.get_captains")) || [];
+			this.sheet = "captain";
+		},
+		async setCaptain(captain) {
+			if (await this.act("orders.set_captain", { order: this.order.name, captain }, "Captain changed")) this.sheet = null;
+		},
+		finishHere() {
+			if (finishOffline(this.order)) this.load();
+		},
+		paidHere() {
+			this.sheet = null;
+			this.load();
+			go(this.dineIn ? "floor" : "orders");
+		},
+		printKept() {
+			printTickets(state.kept);
+			state.kept = null;
 		},
 		leave() {
 			go(this.dineIn ? "floor" : "orders");
@@ -339,7 +438,7 @@ export default {
 			write(this.cartKey, this.cart.length ? this.cart : null);
 		},
 		tapDish(dish) {
-			if (dish.is_combo || dish.groups.length) this.picking = { dish, line: null };
+			if (dish.is_combo || dish.groups.length || combosWith(dish).length) this.picking = { dish, line: null };
 			else this.add(dish, { qty: 1, rate: this.price(dish), seat: this.dineIn ? this.person : 0, notes: "", addons: [], parts: [], details: [] });
 		},
 		add(dish, values) {
@@ -410,11 +509,13 @@ export default {
 			const args = this.order
 				? { order: this.order.name, details: { guests: Math.max(this.order.guests, people) }, lines, send: send ? 1 : 0 }
 				: { details: { ...details, guests: Math.max(details.guests || 1, people) }, reservation, lines, send: send ? 1 : 0 };
-			const result = await this.act("orders.submit", args);
-			if (result === undefined) return;
+			const result = await this.sendOrKeep(args, send);
+			if (!result) return;
 			write(this.cartKey, null);
+			const shown = this.cart;
 			this.cart = [];
 			this.ticketOpen = false;
+			if (result.id) return this.showKept(result, shown);
 			if (send) {
 				if (result.usage.some((row) => row.short)) this.usage = result.usage;
 				else toast(`Sent to ${[...new Set(result.tickets.map((row) => row.station))].join(" and ")}`, "good");
@@ -427,6 +528,65 @@ export default {
 				else history.replaceState({}, "", "/resto/order/" + result.name);
 			}
 			loadMenu(true).catch(() => {});
+		},
+		/** Send to the server, or keep the order on this device when it cannot be reached. */
+		async sendOrKeep(args, send) {
+			if (this.busy) return null;
+			const local = this.order?.local || this.order?.waiting;
+			if (!local) {
+				this.busy = true;
+				try {
+					const result = await call("orders.submit", args);
+					this.order = result;
+					this.loadedAt = Date.now();
+					return result;
+				} catch (error) {
+					if (!error.offline) {
+						toast(error.message, "bad", 6000);
+						return null;
+					}
+				} finally {
+					this.busy = false;
+				}
+			}
+			if (!send) {
+				toast("Held dishes stay on this device until you send them.");
+				return null;
+			}
+			const shown = this.cart.map((row) => ({ ...row }));
+			const id = submitOffline({ order: this.order, details: args.details, reservation: args.reservation, lines: args.lines, shown });
+			return id && { id };
+		},
+		/** An order was kept here: show it, and offer paper tickets because the kitchen screen is not told yet. */
+		async showKept({ id }, lines) {
+			const wasNew = this.id === "new";
+			if (wasNew) {
+				state.draft = null;
+				write("draft", null);
+			}
+			const order = wasNew ? localOrder(id.slice(6)) : this.order;
+			const tickets = this.paperTickets(order, lines);
+			if (read("print-kot")) printTickets(tickets);
+			else state.kept = tickets;
+			if (wasNew) go("order", id);
+			else await this.load();
+		},
+		paperTickets(order, lines) {
+			const dishes = Object.fromEntries((state.menu?.dishes || []).map((dish) => [dish.item, dish]));
+			const stations = {};
+			const put = (dish, row) => (stations[dish?.station || "Kitchen"] ??= []).push(row);
+			for (const line of lines) {
+				const dish = dishes[line.item];
+				const base = { seat: line.seat, notes: line.notes };
+				if (!line.parts?.length) put(dish, { ...base, item_name: line.item_name, qty: line.qty, addons: line.details.join(", ") });
+				line.parts?.forEach((part, index) => {
+					const choice = dish?.slots.flatMap((slot) => slot.choices).find((row) => row.name === part.choice);
+					put(dishes[choice?.dish], { ...base, item_name: line.details[index], qty: line.qty, combo: line.item_name });
+				});
+			}
+			const time = new Date();
+			const sent_at = `${time.toISOString().slice(0, 11)}${time.toTimeString().slice(0, 5)}`;
+			return Object.entries(stations).map(([station, items]) => ({ ...order, station, items, sent_at, kot_type: "New", promised_at: order.promised_at?.slice(11, 16) }));
 		},
 		serve() {
 			this.act("orders.serve", { order: this.order.name }, this.dineIn ? "Marked as served" : "Handed over");
@@ -442,9 +602,13 @@ export default {
 			if ((await this.act("orders.cancel_order", { order: this.order.name, reason }, "Order cancelled")) !== undefined) this.leave();
 		},
 		async saveGuest() {
+			this.tried = true;
+			if (missing(this.guest)) return;
 			if (this.order) {
-				const { customer_name, phone, address, channel, channel_ref, guests } = this.guest;
-				if (!(await this.act("orders.submit", { order: this.order.name, details: { customer_name, phone, address, channel, channel_ref, guests }, lines: [], send: 0 }, "Saved"))) return;
+				if (this.order.local) return toast("Guest details can change once the order is sent.", "bad");
+				const fields = ["customer_name", "phone", "address", "channel", "channel_ref", "guests", "delivery_mode", "delivery_charge", "rider", "promised_at", "notes"];
+				const details = Object.fromEntries(fields.filter((field) => this.guest[field] !== undefined).map((field) => [field, this.guest[field]]));
+				if (!(await this.act("orders.submit", { order: this.order.name, details, lines: [], send: 0 }, "Saved"))) return;
 			} else {
 				this.draft = { ...this.guest };
 				write("draft", this.draft);

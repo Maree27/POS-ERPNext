@@ -6,6 +6,7 @@
  "field_order": [
   "restaurant_section",
   "restaurant_name",
+  "day_ends_at",
   "pos_profile",
   "column_break_1",
   "quick_notes",
@@ -29,11 +30,19 @@
   "column_break_5",
   "max_cashier_discount",
   "require_shift",
+  "require_guest_details",
+  "delivery_charge",
+  "delivery_charge_account",
   "invoice_timing",
   "receipt_section",
   "receipt_header",
   "column_break_6",
-  "receipt_footer"
+  "receipt_footer",
+  "cash_notes",
+  "profit_section",
+  "expenses",
+  "permissions_section",
+  "permissions"
  ],
  "fields": [
   {
@@ -46,6 +55,13 @@
    "fieldname": "restaurant_name",
    "fieldtype": "Data",
    "label": "Restaurant Name"
+  },
+  {
+   "fieldname": "day_ends_at",
+   "fieldtype": "Int",
+   "label": "Business Day Ends at Hour",
+   "default": "0",
+   "description": "0 is midnight. With 4, a sale at 2 am counts for the day before."
   },
   {
    " customer": 1,
@@ -180,6 +196,24 @@
    "label": "Require an Open Shift to Take Payment"
   },
   {
+   "fieldname": "require_guest_details",
+   "fieldtype": "Check",
+   "label": "Require Guest Name and Phone for Take Away and Online",
+   "default": "1"
+  },
+  {
+   "fieldname": "delivery_charge",
+   "fieldtype": "Currency",
+   "label": "Usual Delivery Charge"
+  },
+  {
+   "fieldname": "delivery_charge_account",
+   "fieldtype": "Link",
+   "label": "Delivery Charge Account",
+   "options": "Account",
+   "description": "Empty: the company's default income account"
+  },
+  {
    "default": "In Background",
    "fieldname": "invoice_timing",
    "fieldtype": "Select",
@@ -207,12 +241,43 @@
    "fieldname": "receipt_footer",
    "fieldtype": "Small Text",
    "label": "Receipt Footer"
+  },
+  {
+   "fieldname": "cash_notes",
+   "fieldtype": "Data",
+   "label": "Notes and Coins to Count",
+   "default": "5000, 1000, 500, 100, 50, 20, 10, 5",
+   "description": "Shown when staff count the drawer"
+  },
+  {
+   "fieldname": "profit_section",
+   "fieldtype": "Section Break",
+   "label": "Daily Profit Report"
+  },
+  {
+   "fieldname": "expenses",
+   "fieldtype": "Table",
+   "label": "Running Expenses",
+   "options": "Resto Expense",
+   "description": "Used by the daily profit report only. Nothing is posted to the accounts."
+  },
+  {
+   "fieldname": "permissions_section",
+   "fieldtype": "Section Break",
+   "label": "Role Permissions"
+  },
+  {
+   "fieldname": "permissions",
+   "fieldtype": "Table",
+   "label": "Changed Permissions",
+   "options": "Resto Role Permission",
+   "description": "Managers change these on the POS under Settings, Permissions."
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Settings",

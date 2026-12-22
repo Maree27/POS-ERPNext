@@ -3,10 +3,11 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
 from resto_pos import invoicing, stock
-from resto_pos.api import billing, boot, floor, kitchen, orders, reservations, shifts
+from resto_pos.api import billing, boot, floor, kitchen, offline, orders, reservations, shifts, staff
 from resto_pos.api import stock as stock_api
+from resto_pos.permissions import can
 from resto_pos.reporting import REPORTS, run
-from resto_pos.utils import settings
+from resto_pos.utils import business_date, settings
 
 USERS = {role: f"{role}@resto.example" for role in ("captain", "cashier", "supervisor", "manager", "kitchen")}
 
@@ -23,6 +24,8 @@ class TestRestaurant(IntegrationTestCase):
 			create("Resto#Demo2026")
 
 	def setUp(self):
+		# Tests share one transaction, so dishes marked sold out in one are put back for the next.
+		frappe.db.sql("update `tabResto Menu Item` set available = 1")
 		conf = frappe.get_single("Resto Settings")
 		conf.update(
 			{
@@ -32,6 +35,9 @@ class TestRestaurant(IntegrationTestCase):
 				"round_total_to": 0,
 				"require_shift": 1,
 				"max_cashier_discount": 10,
+				"require_guest_details": 0,
+				"day_ends_at": 0,
+				"permissions": [],
 			}
 		)
 		conf.save()
@@ -544,6 +550,242 @@ class TestRestaurant(IntegrationTestCase):
 		doc.append("combo_items", {"slot": "Extra", "dish": name})
 		with self.assertRaises(frappe.ValidationError):
 			doc.save()
+
+	def test_guest_details_and_delivery(self):
+		conf = frappe.get_single("Resto Settings")
+		conf.require_guest_details = 1
+		conf.save()
+		self.as_user("cashier")
+		burger = [{"item": "Cheese Burger", "qty": 1}, {"item": "French Fries", "qty": 1}]
+		with self.assertRaises(frappe.ValidationError):
+			orders.submit(details={"order_type": "Take Away"}, lines=burger)
+		guest = {"customer_name": "Sana", "phone": "0300-5550101"}
+		with self.assertRaises(frappe.ValidationError):
+			orders.submit(details={"order_type": "Take Away", **guest, "delivery_mode": "Delivery"}, lines=burger)
+		order = orders.submit(
+			details={
+				"order_type": "Take Away",
+				**guest,
+				"delivery_mode": "Delivery",
+				"address": "12 Clifton",
+				"delivery_charge": 150,
+				"promised_at": "2026-12-22T19:30",
+			},
+			lines=burger,
+		)
+		self.assertEqual(order["totals"]["total"], 750 + 320 + 150)
+		self.assertEqual(order["tickets"][0]["customer_name"], "Sana")
+		self.assertEqual(order["tickets"][0]["promised_at"], "19:30")
+
+		self.open_shift()
+		rows = {row["item"]: row["name"] for row in order["items"]}
+		groups = [{"label": "A", "lines": [{"row": rows["Cheese Burger"], "qty": 1}]}]
+		bills = billing.split(order["name"], "items", groups)["bills"]
+		self.assertEqual(round(sum(bill["delivery_charge"] for bill in bills), 2), 150)
+		self.assertEqual(round(sum(bill["total"] for bill in bills), 2), 1220)
+		for bill in bills:
+			self.pay(order["name"], bill["name"], ("Card", bill["total"]))
+			invoicing.book(bill["name"])
+			invoice = frappe.db.get_value("Resto Bill", bill["name"], "invoice")
+			self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "grand_total"), bill["total"])
+		found = orders.find_customers("0300-555")
+		self.assertEqual((found[0].customer_name, found[0].visits), ("Sana", 1))
+		self.assertIn("Cheese Burger", found[0].favourites)
+
+	def test_group_at_two_tables(self):
+		self.as_user("captain")
+		second = self.make_table_as_admin()
+		a = self.order([{"item": "Cheese Burger", "qty": 1}])
+		b = self.order([{"item": "French Fries", "qty": 1}], table=second)
+
+		floor.join_tables(self.table, [second])
+		self.assertEqual(orders.get_order(b["name"])["table_no"], self.table)
+		self.assertEqual(orders.get_order(b["name"])["party"], "B")
+		ticket = frappe.db.get_value("Resto KOT", {"resto_order": b["name"]}, "table_no")
+		self.assertEqual(ticket, self.table)
+		floor.separate_tables(self.table)
+		self.assertEqual(orders.get_order(b["name"])["table_no"], second)
+		self.assertEqual(orders.get_order(b["name"])["party"], "A")
+
+		result = floor.join_tables(self.table, [second], one_bill=1)
+		self.assertEqual(result["order"], a["name"])
+		merged = orders.get_order(a["name"])
+		self.assertEqual((merged["totals"]["total"], merged["guests"]), (1070, 4))
+		self.assertEqual(frappe.db.get_value("Resto Table", second, "joined_to"), self.table)
+
+	def make_table_as_admin(self):
+		user = frappe.session.user
+		frappe.set_user("Administrator")
+		name = self.make_table()
+		frappe.set_user(user)
+		return name
+
+	def test_one_table_split_in_two(self):
+		self.as_user("captain")
+		floor.split_table(self.table, 2)
+		right = self.order([{"item": "French Fries", "qty": 1}], party="B")
+		left = self.order([{"item": "French Fries", "qty": 1}])
+		self.assertEqual((left["party"], right["party"]), ("A", "B"))
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": "French Fries", "qty": 1}])
+		with self.assertRaises(frappe.ValidationError):
+			floor.split_table(self.table, 0)
+		for order in (left, right):
+			frappe.set_user("Administrator")
+			orders.cancel_order(order["name"], "Test")
+		self.assertEqual(frappe.db.get_value("Resto Table", self.table, "split_into"), 0)
+
+	def test_kitchen_rejects_with_a_note(self):
+		self.as_user("captain")
+		before = stock.on_hand(["Beef Patty"])["Beef Patty"]
+		order = self.order(
+			[
+				{"item": "Cheese Burger", "qty": 2, "seat": 1},
+				{"item": "Cheese Burger", "qty": 1, "seat": 2},
+				{"item": "French Fries", "qty": 1},
+			]
+		)
+		with self.assertRaises(frappe.PermissionError):
+			kitchen.reject(order["tickets"][0]["name"], "Meat not available")
+		self.as_user("kitchen")
+		ticket = frappe.get_doc("Resto KOT", order["tickets"][0]["name"])
+		with self.assertRaises(frappe.ValidationError):
+			kitchen.reject(ticket.name, " ")
+		single = next(row for row in ticket.items if row.seat == 2)
+		self.assertEqual(kitchen.reject(ticket.name, "Meat not available", [single.name])["status"], "New")
+		self.as_user("captain")
+		after = orders.get_order(order["name"])
+		self.as_user("kitchen")
+		self.assertEqual(after["totals"]["total"], 1500 + 320)
+		self.assertEqual(after["alert"], "Kitchen rejected 1× Cheese Burger: Meat not available")
+		gone = next(row for row in after["items"] if row["status"] == "Cancelled")
+		self.assertEqual((gone["seat"], gone["reason"], gone["rejected"]), (2, "Meat not available", 1))
+		self.assertEqual(stock.on_hand(["Beef Patty"])["Beef Patty"], before - 2)
+		# The kitchen that rejects does not get a cancel ticket for it.
+		self.assertFalse(frappe.db.exists("Resto KOT", {"resto_order": order["name"], "kot_type": "Cancel"}))
+
+		self.assertEqual(kitchen.reject(ticket.name, "Closed", sold_out=1)["status"], "Rejected")
+		self.assertEqual(frappe.db.get_value("Resto Menu Item", "French Fries", "available"), 0)
+		self.as_user("captain")
+		self.assertIsNone(orders.clear_alert(order["name"])["alert"])
+		orders.cancel_order(order["name"])
+		self.as_user("manager")
+		lost = [row for row in run("cancelled", self.today())[1] if row.token == order["token"]]
+		self.assertEqual({row.kind for row in lost}, {"Kitchen"})
+
+	def test_kitchen_rejects_a_paid_dish(self):
+		self.as_user("supervisor")
+		self.open_shift()
+		order = orders.submit(
+			details={"order_type": "Take Away"},
+			lines=[{"item": "Cheese Burger", "qty": 1}, {"item": "French Fries", "qty": 1}],
+		)
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.pay(order["name"], bill["name"], ("Cash", 1070))
+		self.as_user("kitchen")
+		ticket = frappe.get_doc("Resto KOT", order["tickets"][0]["name"])
+		burger = next(row.name for row in ticket.items if row.item == "Cheese Burger")
+		kitchen.reject(ticket.name, "No buns", [burger])
+		self.as_user("supervisor")
+		self.assertIn("refund", orders.get_order(order["name"])["alert"])
+		billing.refund(bill["name"], "Kitchen rejected")
+		again = billing.open_checkout(order["name"])["bills"]
+		self.assertEqual([row["total"] for row in again if row["status"] == "Unpaid"], [320])
+
+	def test_combo_part_rejected_takes_the_combo(self):
+		self.as_user("captain")
+		order = self.order([self.meal()])
+		self.as_user("kitchen")
+		bar = next(row["name"] for row in order["tickets"] if row["station"] == "Bar")
+		kitchen.reject(bar, "No lemons")
+		self.as_user("captain")
+		self.assertEqual(orders.get_order(order["name"])["totals"]["total"], 0)
+		others = frappe.get_all("Resto KOT", {"resto_order": order["name"], "kot_type": "Cancel"}, pluck="station")
+		self.assertEqual(others, ["Kitchen"])
+
+	def test_work_done_offline(self):
+		self.as_user("cashier")
+		self.open_shift()
+		details = {"order_type": "Dine In", "table_no": self.table, "guests": 2, "client_id": "dev-order-1"}
+		first = [{"item": "Cheese Burger", "qty": 1, "client_id": "dev-line-1"}]
+		more = [{"item": "Cappuccino", "qty": 1, "client_id": "dev-line-2"}]
+		frappe.db.set_value("Resto Table", self.table, "needs_cleaning", 1)
+		frappe.db.set_value("Resto Menu Item", "Cappuccino", "available", 0)
+		for _try in range(2):
+			order = offline.submit(details=details, lines=first, age=600, ref="A7-1")
+			offline.submit(client_id="dev-order-1", lines=more, age=500, ref="A7-1")
+			payments = [{"mode": "Cash", "amount": 1500, "client_id": "dev-pay-1"}]
+			offline.pay(payments, client_id="dev-order-1", age=60)
+			result = offline.finish(client_id="dev-order-1")
+		self.assertEqual((result["name"], result["status"], len(result["items"])), (order["name"], "Completed", 2))
+		self.assertEqual(result["offline_ref"], "A7-1")
+		self.assertEqual(frappe.db.count("Resto Bill", {"resto_order": order["name"]}), 1)
+		waited = now_datetime() - frappe.db.get_value("Resto Order", order["name"], "opened_at")
+		self.assertAlmostEqual(waited.total_seconds(), 600, delta=60)
+		with self.assertRaises(frappe.ValidationError):
+			offline.submit(client_id="dev-order-1", lines=[{"item": "Cappuccino", "qty": 1, "client_id": "late"}])
+		with self.assertRaises(frappe.ValidationError):
+			offline.pay([{"mode": "Cash", "amount": 5, "client_id": "twice"}], client_id="dev-order-1")
+		with self.assertRaises(frappe.ValidationError):
+			offline.pay(payments, client_id="unknown")
+
+	def test_manager_changes_permissions_and_staff(self):
+		self.as_user("captain")
+		self.assertFalse(can("take_payment"))
+		with self.assertRaises(frappe.PermissionError):
+			staff.set_permission("take_payment", "Resto Captain", 1)
+		self.as_user("manager")
+		staff.set_permission("take_payment", "Resto Captain", 1)
+		self.assertTrue(can("take_payment", USERS["captain"]))
+		with self.assertRaises(frappe.ValidationError):
+			staff.set_permission("edit_settings", "Resto Manager", 0)
+		with self.assertRaises(frappe.ValidationError):
+			staff.set_roles(USERS["captain"], ["System Manager"])
+		with self.assertRaises(frappe.PermissionError):
+			staff.set_roles("Administrator", ["Resto Captain"])
+		staff.reset_permissions()
+		self.assertFalse(can("take_payment", USERS["captain"]))
+		name = staff.add_staff("New Waiter", "new.waiter@resto.example", "Resto#Demo2026", ["Resto Captain"])
+		self.assertTrue(can("take_order", name))
+		self.assertFalse(can("view_reports", name))
+		staff.set_roles(name, [])
+		self.assertFalse(can("take_order", name))
+
+	def test_history_and_captain_change(self):
+		self.as_user("captain")
+		order = self.order([{"item": "French Fries", "qty": 1}], customer_name="History Guest")
+		result = orders.set_captain(order["name"], USERS["manager"])
+		self.assertEqual(result["captain"], "Demo Manager")
+		with self.assertRaises(frappe.ValidationError):
+			orders.set_captain(order["name"], USERS["kitchen"])
+		orders.cancel_order(self.order([], table=self.make_table_as_admin(), send=0)["name"])
+		frappe.db.set_value("Resto Order", order["name"], {"status": "Completed", "opened_at": "2026-11-05 13:00:00"})
+		days = {"state": "closed", "from_date": "2026-11-05", "to_date": "2026-11-05"}
+		self.assertNotIn(order["name"], [row.name for row in orders.list_orders(**days)["orders"]])
+		self.as_user("cashier")
+		found = orders.list_orders(**days)
+		self.assertIn(order["name"], [row.name for row in found["orders"]])
+		self.assertGreaterEqual(found["summary"].orders, 1)
+
+	def test_business_day_runs_past_midnight(self):
+		conf = frappe.get_single("Resto Settings")
+		conf.day_ends_at = 4
+		conf.save()
+		self.assertEqual(business_date(frappe.utils.get_datetime("2026-12-23 02:10:00")), "2026-12-22")
+		self.assertEqual(business_date(frappe.utils.get_datetime("2026-12-23 04:10:00")), "2026-12-23")
+
+	def test_shift_report(self):
+		self.as_user("cashier")
+		shift = self.open_shift()
+		before = shifts.report(shift["name"])
+		order = self.order([{"item": "French Fries", "qty": 1}])
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.pay(order["name"], bill["name"], ("Card", 200), ("Cash", 120))
+		after = shifts.report(shift["name"])
+		self.assertEqual((after["taken"] - before["taken"], len(after["bills"]) - len(before["bills"])), (320, 1))
+		self.as_user("captain")
+		with self.assertRaises(frappe.PermissionError):
+			shifts.report(shift["name"])
 
 	def test_reports_run(self):
 		today = str(now_datetime().date())

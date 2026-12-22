@@ -2,7 +2,7 @@ import frappe
 from frappe.utils import cint
 
 from resto_pos import kitchen
-from resto_pos.utils import api, now_datetime, seconds_since
+from resto_pos.utils import api, now_datetime, parse, seconds_since
 
 LIMIT = 200
 
@@ -17,7 +17,8 @@ def get_board(station=None):
 		where += " and k.station = %(station)s"
 	tickets = frappe.db.sql(
 		f"""select k.name, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party,
-			k.sent_at, k.started_at, k.ready_at, u.full_name as captain, o.channel, o.notes as order_notes
+			k.sent_at, k.started_at, k.ready_at, k.customer_name, k.promised_at, k.offline, o.delivery_mode,
+			u.full_name as captain, o.channel, o.notes as order_notes
 		from `tabResto KOT` k
 		left join `tabUser` u on u.name = k.captain
 		left join `tabResto Order` o on o.name = k.resto_order
@@ -31,6 +32,7 @@ def get_board(station=None):
 		# A finished ticket keeps the time it took, so its colour stops changing.
 		ticket.took = seconds_since(ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
 		ticket.sent_at = ticket.sent_at.strftime("%H:%M")
+		ticket.promised_at = ticket.promised_at.strftime("%H:%M") if ticket.promised_at else None
 		ticket.pop("started_at")
 		ticket.pop("ready_at")
 		ticket["items"] = []
@@ -38,7 +40,7 @@ def get_board(station=None):
 		for row in frappe.get_all(
 			"Resto KOT Item",
 			filters={"parent": ["in", list(by_name)]},
-			fields=["name", "parent", "item_name", "qty", "seat", "notes", "addons", "combo", "done", "cancelled"],
+			fields=["name", "parent", "item_name", "qty", "seat", "notes", "addons", "combo", "done", "cancelled", "reject_reason"],
 			order_by="idx asc",
 		):
 			by_name[row.pop("parent")]["items"].append(row)
@@ -55,6 +57,11 @@ def get_board(station=None):
 @api("run_kitchen", write=True)
 def set_status(ticket, status):
 	return {"status": kitchen.set_status(ticket, status).status}
+
+
+@api("run_kitchen", write=True)
+def reject(ticket, reason, lines=None, sold_out=0):
+	return {"status": kitchen.reject(ticket, parse(lines, []), reason, cint(sold_out)).status}
 
 
 @api("serve", write=True)

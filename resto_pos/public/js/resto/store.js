@@ -11,7 +11,10 @@ export const state = reactive({
 	toasts: [],
 	online: navigator.onLine,
 	live: false,
+	kept: null, // kitchen tickets of an order that was just saved on this device
+	worker: false, // the page can open without a connection
 	theme: read("theme") || "light",
+	shiftOpen: !!boot.shift_open,
 	draft: null, // what a new order is for, before its first dish is sent
 });
 
@@ -38,8 +41,10 @@ export function write(key, value) {
 	try {
 		if (value === null) localStorage.removeItem("resto:" + key);
 		else localStorage.setItem("resto:" + key, JSON.stringify(value));
+		return true;
 	} catch {
-		// Private windows may refuse storage. The app still works without it.
+		// Private windows may refuse storage. The app still works online without it.
+		return false;
 	}
 }
 
@@ -66,6 +71,11 @@ export function clock(seconds) {
 	const m = Math.floor((total % 3600) / 60);
 	if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
 	return `${m}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** The trading day as YYYY-MM-DD. After midnight it can still be the day before. */
+export function tradingDay(daysAgo = 0) {
+	return isoDate(new Date(Date.now() - daysAgo * 86400000 - (boot.day_ends_at || 0) * 3600000));
 }
 
 /** Local date as YYYY-MM-DD. */
@@ -112,8 +122,52 @@ function serverMessage(body) {
 	return "";
 }
 
+// The last answer to these is kept, so the screens still open without a connection.
+const KEEP = new Set(["boot.get_menu", "floor.get_floor", "kitchen.get_board", "orders.get_order", "orders.list_orders", "reservations.get_day", "shifts.get_shifts"]);
+const KEEP_ORDERS = 60;
+const loadedTimes = new WeakMap();
+
+function keepAnswer(method, args, body) {
+	if (method === "orders.list_orders" && (args.state !== "open" || args.search || args.start)) return;
+	const key = `seen:${method}:${JSON.stringify(args)}`;
+	write(key, { at: Date.now(), body });
+	if (method !== "orders.get_order") return;
+	const recent = [key, ...read("seen-orders", []).filter((other) => other !== key)];
+	recent.splice(KEEP_ORDERS).forEach((old) => write(old, null));
+	write("seen-orders", recent);
+}
+
+function keptAnswer(method, args) {
+	const kept = read(`seen:${method}:${JSON.stringify(args)}`);
+	if (kept?.body) loadedTimes.set(kept.body, kept.at);
+	return kept?.body;
+}
+
+/** When the server gave this answer. Timers count from here, also for an answer that was kept. */
+export function answeredAt(answer) {
+	return loadedTimes.get(answer) || Date.now();
+}
+
+export function forgetAnswers() {
+	Object.keys(localStorage)
+		.filter((key) => key.startsWith("resto:seen"))
+		.forEach((key) => localStorage.removeItem(key));
+}
+
 /** Call resto_pos.api.<method>. Rejects with an Error whose message is fit to show. */
 export async function call(method, args = {}) {
+	try {
+		const body = await request(method, args);
+		if (KEEP.has(method)) keepAnswer(method, args, body);
+		return body;
+	} catch (error) {
+		const kept = error.offline && KEEP.has(method) && keptAnswer(method, args);
+		if (kept) return kept;
+		throw error;
+	}
+}
+
+async function request(method, args) {
 	let response;
 	try {
 		response = await fetch(`/api/method/resto_pos.api.${method}`, {
@@ -124,10 +178,12 @@ export async function call(method, args = {}) {
 				"X-Frappe-CSRF-Token": window.csrf_token,
 			},
 			body: JSON.stringify(args),
+			signal: AbortSignal.timeout(state.online ? 20000 : 5000),
 		});
+		if (response.status >= 502 && response.status <= 504) throw new Error("The server is not reachable");
 	} catch {
 		state.online = false;
-		const error = new Error("No connection. Nothing is lost: try again when you are back online.");
+		const error = new Error("No connection. This needs the server: try again when you are back online.");
 		error.offline = true;
 		throw error;
 	}
@@ -158,7 +214,6 @@ export async function attempt(method, args, success) {
 export async function loadMenu(force = false) {
 	if (!state.menu || force) {
 		state.menu = await call("boot.get_menu");
-		write("menu-v2", state.menu);
 	}
 	return state.menu;
 }
@@ -236,6 +291,11 @@ function connect() {
 			toast(`${place}: ${event.station} is ready`, "good", 7000);
 			navigator.vibrate?.(120);
 		}
+		if (event.kind === "rejected" && can("take_order")) {
+			const place = event.table ? `Table ${event.table}` : `#${event.token}`;
+			toast(`${place}: ${event.station} rejected ${event.dishes}. ${event.reason}`, "bad", 15000);
+			navigator.vibrate?.([200, 100, 200]);
+		}
 		if (event.kind === "menu") loadMenu(true).catch(() => {});
 	});
 }
@@ -254,7 +314,7 @@ async function pulse() {
 export function startLive() {
 	connect();
 	setInterval(() => {
-		if (!state.live) pulse();
+		if (!state.live || !state.online) pulse();
 	}, 5000);
 	// Even with a socket, check now and then in case a message was missed while asleep.
 	setInterval(pulse, 45000);

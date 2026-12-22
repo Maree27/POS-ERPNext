@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 from frappe.realtime import get_doctype_room
-from frappe.utils import cint, flt, now_datetime, today
+from frappe.utils import add_to_date, cint, flt, get_datetime, getdate, now_datetime
 
 from resto_pos.permissions import require
 
@@ -93,8 +93,16 @@ def money(value):
 	return flt(value, 2)
 
 
-def business_date():
-	return today()
+def business_date(moment=None):
+	"""The trading day a moment belongs to. A night after midnight can count for the day before."""
+	hours = min(12, max(0, cint(settings().day_ends_at)))
+	return str(getdate(add_to_date(moment or now_datetime(), hours=-hours)))
+
+
+def day_bounds(start, end):
+	"""First and last moment of a range of trading days, for tables that only store a time."""
+	hours = min(12, max(0, cint(settings().day_ends_at)))
+	return add_to_date(get_datetime(start), hours=hours), add_to_date(get_datetime(end), days=1, hours=hours)
 
 
 def notify(kind, **data):

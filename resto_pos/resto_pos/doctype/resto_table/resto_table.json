@@ -14,6 +14,7 @@
   "needs_cleaning",
   "disabled",
   "joined_to",
+  "split_into",
   "layout_section",
   "pos_x",
   "pos_y",
@@ -80,6 +81,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "split_into",
+   "fieldtype": "Int",
+   "label": "Split Into",
+   "read_only": 1
+  },
+  {
    "fieldname": "layout_section",
    "fieldtype": "Section Break",
    "label": "Position on Floor Plan"
@@ -115,7 +122,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Table",

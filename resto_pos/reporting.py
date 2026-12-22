@@ -2,9 +2,10 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate
 
 from resto_pos.choices import unpack
+from resto_pos.utils import business_date, day_bounds, settings
 
 MAX_DAYS = 366
 
@@ -15,7 +16,8 @@ def period(filters):
 		frappe.throw(_("The end date is before the start date."))
 	if date_diff(end, start) > MAX_DAYS:
 		frappe.throw(_("Choose at most one year."))
-	return {"start": start, "end": end}
+	since, until = day_bounds(start, end)
+	return {"start": start, "end": end, "since": since, "until": until}
 
 
 def column(name, label, kind="Data", width=130, options=None, total=True):
@@ -38,7 +40,7 @@ def daily_sales(values):
 		"""
 		select business_date, count(*) as bills, count(distinct resto_order) as orders,
 			sum(subtotal) as gross, sum(discount) as discount, sum(service_charge) as service_charge,
-			sum(tax) as tax, sum(total) as total,
+			sum(delivery_charge) as delivery_charge, sum(tax) as tax, sum(total) as total,
 			sum(if(order_type = 'Dine In', total, 0)) as dine_in,
 			sum(if(order_type = 'Take Away', total, 0)) as take_away,
 			sum(if(order_type = 'Online', total, 0)) as online,
@@ -50,7 +52,7 @@ def daily_sales(values):
 	)
 	refunds = dict(
 		frappe.db.sql(
-			"""select business_date, sum(total) from `tabResto Bill` where status = 'Refunded'
+			"""select business_date, sum(paid) from `tabResto Bill` where status = 'Refunded'
 			and business_date between %(start)s and %(end)s group by business_date""",
 			values,
 		)
@@ -65,6 +67,7 @@ def daily_sales(values):
 		column("gross", _("Dish Sales"), "Currency"),
 		column("discount", _("Discount"), "Currency", 110),
 		column("service_charge", _("Service Charge"), "Currency"),
+		column("delivery_charge", _("Delivery"), "Currency", 110),
 		column("tax", _("Tax"), "Currency", 110),
 		column("total", _("Total Sales"), "Currency"),
 		column("dine_in", _("Dine In"), "Currency"),
@@ -202,7 +205,7 @@ def kitchen_speed(values):
 				coalesce(nullif(s.late_minutes, 0), %(late)s) as late
 			from `tabResto KOT` k left join `tabResto Kitchen Station` s on s.name = k.station
 			where k.kot_type = 'New' and k.ready_at is not null
-			and k.sent_at >= %(start)s and k.sent_at < date_add(%(end)s, interval 1 day)
+			and k.sent_at >= %(since)s and k.sent_at < %(until)s
 		) t group by t.station order by tickets desc""",
 		{**values, **timer_defaults()},
 	)
@@ -232,7 +235,7 @@ def shift_cash(values):
 		from `tabResto Shift` s
 		left join `tabUser` u on u.name = s.cashier
 		left join `tabResto Shift Count` c on c.parent = s.name
-		where s.opened_at >= %(start)s and s.opened_at < date_add(%(end)s, interval 1 day)
+		where s.opened_at >= %(since)s and s.opened_at < %(until)s
 		group by s.name order by s.opened_at desc""",
 		values,
 	)
@@ -258,15 +261,396 @@ def ingredient_consumption(values):
 	)
 
 
+PAID = "b.status = 'Paid' and b.business_date between %(start)s and %(end)s"
+
+
+def monthly_sales(values):
+	return [
+		column("month", _("Month"), "Data", 110),
+		column("orders", _("Orders"), "Int", 90),
+		column("bills", _("Bills"), "Int", 90),
+		column("discount", _("Discount"), "Currency", 110),
+		column("tax", _("Tax"), "Currency", 110),
+		column("total", _("Total Sales"), "Currency"),
+		column("average", _("Average Bill"), "Currency", total=False),
+	], rows(
+		f"""select date_format(b.business_date, '%%Y-%%m') as month, count(distinct b.resto_order) as orders,
+			count(*) as bills, sum(b.discount) as discount, sum(b.tax) as tax, sum(b.total) as total,
+			avg(b.total) as average
+		from `tabResto Bill` b where {PAID} group by month order by month""",
+		values,
+	)
+
+
+def hourly_sales(values):
+	data = rows(
+		f"""select hour(b.paid_at) as hour, count(distinct b.resto_order) as orders, count(*) as bills,
+			sum(b.total) as total, avg(b.total) as average
+		from `tabResto Bill` b where {PAID} group by hour order by hour""",
+		values,
+	)
+	for row in data:
+		row.time = f"{row.hour:02d}:00 - {row.hour:02d}:59"
+	return [
+		column("time", _("Time"), "Data", 130),
+		column("orders", _("Orders"), "Int", 90),
+		column("bills", _("Bills"), "Int", 90),
+		column("total", _("Sales"), "Currency"),
+		column("average", _("Average Bill"), "Currency", total=False),
+	], data
+
+
+def average_bill(values):
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("order_type", _("Service"), "Data", 120),
+		column("bills", _("Bills"), "Int", 80),
+		column("total", _("Sales"), "Currency"),
+		column("average", _("Average Bill"), "Currency", total=False),
+		column("smallest", _("Smallest"), "Currency", total=False),
+		column("largest", _("Largest"), "Currency", total=False),
+	], rows(
+		f"""select b.business_date, b.order_type, count(*) as bills, sum(b.total) as total,
+			avg(b.total) as average, min(b.total) as smallest, max(b.total) as largest
+		from `tabResto Bill` b where {PAID}
+		group by b.business_date, b.order_type order by b.business_date, b.order_type""",
+		values,
+	)
+
+
+def course_sales(values):
+	return [
+		column("course", _("Course"), "Data", 180),
+		column("qty", _("Sold"), "Float", 90),
+		column("amount", _("Sales"), "Currency"),
+		column("share", _("Share (%)"), "Percent", 100, total=False),
+	], rows(
+		f"""select coalesce(m.course, 'Other') as course, sum(i.qty) as qty, sum(i.amount) as amount,
+			100 * sum(i.amount) / nullif(sum(sum(i.amount)) over (), 0) as share
+		from `tabResto Bill` b join `tabResto Bill Item` i on i.parent = b.name
+		left join `tabResto Menu Item` m on m.name = i.item
+		where {PAID} group by coalesce(m.course, 'Other') order by amount desc""",
+		values,
+	)
+
+
+def service_sales(values):
+	return [
+		column("order_type", _("Service"), "Data", 130),
+		column("channel", _("Channel"), "Data", 140),
+		column("orders", _("Orders"), "Int", 90),
+		column("total", _("Sales"), "Currency"),
+		column("delivery", _("Delivery Charges"), "Currency"),
+		column("average", _("Average Bill"), "Currency", total=False),
+		column("commission", _("Channel Commission"), "Currency", 150),
+		column("net", _("After Commission"), "Currency", 140),
+	], rows(
+		f"""select b.order_type, coalesce(o.channel, '') as channel, count(distinct o.name) as orders,
+			sum(b.total) as total, sum(b.delivery_charge) as delivery, avg(b.total) as average,
+			sum(b.total) * coalesce(max(c.commission_percent), 0) / 100 as commission,
+			sum(b.total) * (1 - coalesce(max(c.commission_percent), 0) / 100) as net
+		from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		left join `tabResto Online Channel` c on c.name = o.channel
+		where {PAID} group by b.order_type, coalesce(o.channel, '') order by total desc""",
+		values,
+	)
+
+
+def table_sales(values):
+	return [
+		column("table_no", _("Table"), "Data", 110),
+		column("floor", _("Floor"), "Data", 130),
+		column("parties", _("Parties"), "Int", 90),
+		column("guests", _("Guests"), "Int", 90),
+		column("total", _("Sales"), "Currency"),
+		column("per_guest", _("Per Guest"), "Currency", total=False),
+		column("average", _("Average Stay (Minutes)"), "Float", 160, total=False),
+	], rows(
+		f"""select s.table_no, max(t.floor) as floor, count(*) as parties, sum(s.guests) as guests,
+			sum(s.total) as total, sum(s.total) / nullif(sum(s.guests), 0) as per_guest, avg(s.stay) as average
+		from (
+			select o.name, o.table_no, o.guests, sum(b.total) as total,
+				timestampdiff(minute, o.opened_at, o.closed_at) as stay
+			from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+			where {PAID} and o.table_no is not null group by o.name
+		) s left join `tabResto Table` t on t.name = s.table_no
+		group by s.table_no order by total desc""",
+		values,
+	)
+
+
+def staff_dish_sales(values):
+	return [
+		column("full_name", _("Captain"), "Data", 180),
+		column("item_name", _("Dish"), "Data", 200),
+		column("qty", _("Sold"), "Float", 90),
+		column("amount", _("Sales"), "Currency"),
+	], rows(
+		f"""select max(u.full_name) as full_name, max(i.item_name) as item_name, sum(i.qty) as qty,
+			sum(i.amount) as amount
+		from `tabResto Bill` b join `tabResto Bill Item` i on i.parent = b.name
+		join `tabResto Order` o on o.name = b.resto_order
+		left join `tabUser` u on u.name = o.captain
+		where {PAID} group by o.captain, i.item order by full_name, amount desc""",
+		values,
+	)
+
+
+# A guest is known by phone number, or by name when no number was taken.
+GUEST = "coalesce(nullif(o.phone, ''), o.customer_name)"
+
+
+def customer_rows(values, having=""):
+	return rows(
+		f"""select max(o.customer_name) as customer_name, max(o.phone) as phone, count(distinct o.name) as orders,
+			sum(b.total) as total, sum(b.total) / count(distinct o.name) as average,
+			min(b.business_date) as first_visit, max(b.business_date) as last_visit
+		from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		where {PAID} and {GUEST} is not null
+		group by {GUEST} {having} order by total desc limit 2000""",
+		values,
+	)
+
+
+def customer_columns():
+	return [
+		column("customer_name", _("Guest"), "Data", 180),
+		column("phone", _("Phone"), "Data", 140),
+		column("orders", _("Orders"), "Int", 90),
+		column("total", _("Spent"), "Currency"),
+		column("average", _("Per Order"), "Currency", total=False),
+		column("first_visit", _("First Order"), "Date", 120),
+		column("last_visit", _("Last Order"), "Date", 120),
+	]
+
+
+def customers(values):
+	return customer_columns(), customer_rows(values)
+
+
+def repeat_customers(values):
+	return customer_columns(), customer_rows(values, "having count(distinct o.name) > 1")
+
+
+def customer_days(values):
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("customer_name", _("Guest"), "Data", 180),
+		column("phone", _("Phone"), "Data", 140),
+		column("order_type", _("Service"), "Data", 110),
+		column("orders", _("Orders"), "Int", 90),
+		column("total", _("Spent"), "Currency"),
+	], rows(
+		f"""select b.business_date, max(o.customer_name) as customer_name, max(o.phone) as phone, o.order_type,
+			count(distinct o.name) as orders, sum(b.total) as total
+		from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		where {PAID} and {GUEST} is not null
+		group by b.business_date, {GUEST}, o.order_type
+		order by b.business_date desc, total desc limit 5000""",
+		values,
+	)
+
+
+def bill_register(values):
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("time", _("Time"), "Data", 70),
+		column("token", _("Order"), "Data", 80),
+		column("bill", _("Bill"), "Link", 130, "Resto Bill"),
+		column("order_type", _("Service"), "Data", 100),
+		column("table_no", _("Table"), "Data", 70),
+		column("customer_name", _("Guest"), "Data", 140),
+		column("discount", _("Discount"), "Currency", 100),
+		column("tax", _("Tax"), "Currency", 100),
+		column("total", _("Total"), "Currency", 110),
+		column("modes", _("Paid By"), "Data", 150),
+		column("status", _("Status"), "Data", 90),
+		column("invoice", _("Sales Invoice"), "Link", 170, "Sales Invoice"),
+	], rows(
+		"""select b.business_date, date_format(b.paid_at, '%%H:%%i') as time, b.token, b.name as bill, b.order_type,
+			b.table_no, o.customer_name, b.discount, b.tax, if(b.status = 'Refunded', 0, b.total) as total,
+			(select group_concat(distinct p.mode_of_payment order by p.idx separator ' + ')
+				from `tabResto Bill Payment` p where p.parent = b.name) as modes,
+			b.status, b.invoice
+		from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		where b.status in ('Paid', 'Refunded') and b.business_date between %(start)s and %(end)s
+		order by b.paid_at desc limit 5000""",
+		values,
+	)
+
+
+def cancelled(values):
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("token", _("Order"), "Data", 80),
+		column("table_no", _("Table"), "Data", 80),
+		column("item_name", _("Dish"), "Data", 180),
+		column("qty", _("Quantity"), "Float", 90),
+		column("amount", _("Value"), "Currency", 110),
+		column("kind", _("By"), "Data", 110),
+		column("reason", _("Reason"), "Data", 220),
+		column("captain", _("Captain"), "Data", 140),
+	], rows(
+		"""select o.business_date, o.token, o.table_no, i.item_name, i.qty, i.qty * i.rate as amount,
+			if(i.rejected = 1, 'Kitchen', 'Staff') as kind, i.cancel_reason as reason, u.full_name as captain
+		from `tabResto Order` o join `tabResto Order Item` i on i.parent = o.name
+		left join `tabUser` u on u.name = o.captain
+		where i.kitchen_status = 'Cancelled' and i.is_part = 0
+			and o.business_date between %(start)s and %(end)s
+		order by o.opened_at desc limit 5000""",
+		values,
+	)
+
+
+def discounts_refunds(values):
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("kind", _("Type"), "Data", 90),
+		column("token", _("Order"), "Data", 80),
+		column("bill", _("Bill"), "Link", 130, "Resto Bill"),
+		column("total", _("Bill Total"), "Currency", 110),
+		column("amount", _("Given Back"), "Currency", 110),
+		column("reason", _("Reason"), "Data", 220),
+		column("by_user", _("By"), "Data", 150),
+	], rows(
+		"""select d.business_date, d.kind, d.token, d.bill, d.total, d.amount, d.reason, u.full_name as by_user from (
+			select b.business_date, 'Discount' as kind, b.token, b.name as bill, b.total, b.discount as amount,
+				o.discount_reason as reason, o.discount_by as user
+			from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+			where b.status = 'Paid' and b.discount > 0 and b.business_date between %(start)s and %(end)s
+			union all
+			select b.business_date, 'Refund', b.token, b.name, b.total, b.paid, b.refund_reason, b.refunded_by
+			from `tabResto Bill` b
+			where b.status = 'Refunded' and b.business_date between %(start)s and %(end)s
+		) d left join `tabUser` u on u.name = d.user order by d.business_date desc, d.token desc limit 5000""",
+		values,
+	)
+
+
+def daily_profit(values):
+	"""Sales less recipe cost and the running expenses set in Resto Settings."""
+	sales = dict(
+		frappe.db.sql(
+			f"select b.business_date, sum(b.total - b.tax) from `tabResto Bill` b where {PAID} group by b.business_date",
+			values,
+		)
+	)
+	food = dict(
+		frappe.db.sql(
+			"""select u.business_date, sum(u.qty * coalesce(b.valuation_rate, 0))
+			from `tabResto Ingredient Usage` u
+			left join `tabBin` b on b.item_code = u.item and b.warehouse = u.warehouse
+			where u.business_date between %(start)s and %(end)s group by u.business_date""",
+			values,
+		)
+	)
+	expenses = settings().get("expenses") or []
+	last = min(values["end"], getdate(business_date()))
+	result = []
+	for offset in range(max(0, date_diff(last, values["start"]) + 1)):
+		day = getdate(add_days(values["start"], offset))
+		sold = flt(sales.get(day))
+		groups = {"Direct": 0.0, "Staff": 0.0, "Other": 0.0}
+		for row in expenses:
+			groups[row.expense_group] += sold * flt(row.amount) / 100 if row.basis == "Percent of Sales" else flt(row.amount)
+		cost = flt(food.get(day))
+		gross = sold - cost - groups["Direct"]
+		net = gross - groups["Staff"] - groups["Other"]
+		result.append(
+			frappe._dict(
+				business_date=day,
+				sales=sold,
+				food=cost,
+				direct=groups["Direct"],
+				gross=gross,
+				staff=groups["Staff"],
+				other=groups["Other"],
+				net=net,
+				margin=net / sold * 100 if sold else None,
+			)
+		)
+	return [
+		column("business_date", _("Date"), "Date", 110),
+		column("sales", _("Sales Before Tax"), "Currency", 140),
+		column("food", _("Food Cost"), "Currency", 120),
+		column("direct", _("Direct Expenses"), "Currency", 130),
+		column("gross", _("Gross Profit"), "Currency", 120),
+		column("staff", _("Staff"), "Currency", 110),
+		column("other", _("Other Expenses"), "Currency", 130),
+		column("net", _("Net Profit"), "Currency", 120),
+		column("margin", _("Margin (%)"), "Percent", 100, total=False),
+	], result
+
+
+def day_close(values):
+	"""One page with everything a manager checks at the end of the day."""
+	head = headline(values)
+	result = []
+
+	def add(section, label, count=None, amount=None):
+		result.append(frappe._dict(section=section, label=label, count=count, amount=amount))
+
+	sales = _("Sales")
+	add(sales, _("Dish sales"), None, head.gross)
+	add(sales, _("Discounts"), None, -flt(head.discount))
+	add(sales, _("Service charge"), None, head.service_charge)
+	add(sales, _("Delivery charges"), None, head.delivery_charge)
+	add(sales, _("Tax"), None, head.tax)
+	add(sales, _("Total sales"), head.bills, head.total)
+	add(sales, _("Refunds"), head.refunds, head.refunded)
+	for row in service_sales(values)[1]:
+		add(_("Service"), " · ".join(filter(None, (row.order_type, row.channel))), row.orders, row.total)
+	for row in payment_modes(values)[1]:
+		add(_("Payments"), row["mode"], row.payments, row.net)
+	for row in course_sales(values)[1]:
+		add(_("Courses"), row.course, row.qty, row.amount)
+	for row in [row for row in dish_sales(values)[1] if row.qty][:10]:
+		add(_("Top dishes"), row.item_name, row.qty, row.amount)
+	lost = cancelled(values)[1]
+	for kind, label in (("Staff", _("Cancelled by staff")), ("Kitchen", _("Rejected by the kitchen"))):
+		mine = [row for row in lost if row.kind == kind]
+		add(_("Cancelled dishes"), label, sum(row.qty for row in mine), sum(flt(row.amount) for row in mine))
+	for row in shift_cash(values)[1]:
+		state = _("Difference") if row.status != "Open" else _("Still open")
+		add(_("Shifts"), f"{row.full_name} · {state}", None, row.difference if row.status != "Open" else None)
+	open_orders = rows(
+		"select count(*) as orders, coalesce(sum(total), 0) as total from `tabResto Order` "
+		"where status not in ('Completed', 'Cancelled') and business_date <= %(end)s",
+		values,
+	)[0]
+	add(_("Still open"), _("Orders not paid or closed"), open_orders.orders, open_orders.total)
+	return [
+		column("section", _("Section"), "Data", 150),
+		column("label", _("Detail"), "Data", 240),
+		column("count", _("Count"), "Float", 90, total=False),
+		column("amount", _("Amount"), "Currency", 140, total=False),
+	], result
+
+
 REPORTS = {
+	"day_close": day_close,
 	"daily_sales": daily_sales,
-	"dish_sales": dish_sales,
-	"addon_sales": addon_sales,
+	"monthly_sales": monthly_sales,
+	"hourly_sales": hourly_sales,
+	"average_bill": average_bill,
+	"service_sales": service_sales,
 	"payment_modes": payment_modes,
+	"bill_register": bill_register,
+	"dish_sales": dish_sales,
+	"course_sales": course_sales,
+	"addon_sales": addon_sales,
+	"table_sales": table_sales,
 	"staff_sales": staff_sales,
-	"kitchen_speed": kitchen_speed,
+	"staff_dish_sales": staff_dish_sales,
+	"customers": customers,
+	"repeat_customers": repeat_customers,
+	"customer_days": customer_days,
+	"cancelled": cancelled,
+	"discounts_refunds": discounts_refunds,
 	"shift_cash": shift_cash,
+	"kitchen_speed": kitchen_speed,
 	"ingredient_consumption": ingredient_consumption,
+	"daily_profit": daily_profit,
 }
 
 
@@ -280,12 +664,14 @@ def script_report(name, filters):
 	return run(name, frappe._dict(filters or {}))
 
 
-def summary(filters):
-	values = period(filters)
+def headline(values):
 	head = rows(
-		"""select count(*) as bills, count(distinct resto_order) as orders, coalesce(sum(total), 0) as total,
-			coalesce(sum(discount), 0) as discount, coalesce(sum(tax), 0) as tax, coalesce(avg(total), 0) as average
-		from `tabResto Bill` where status = 'Paid' and business_date between %(start)s and %(end)s""",
+		f"""select count(*) as bills, count(distinct b.resto_order) as orders, coalesce(sum(b.subtotal), 0) as gross,
+			coalesce(sum(b.total), 0) as total, coalesce(sum(b.discount), 0) as discount,
+			coalesce(sum(b.service_charge), 0) as service_charge,
+			coalesce(sum(b.delivery_charge), 0) as delivery_charge, coalesce(sum(b.tax), 0) as tax,
+			coalesce(avg(b.total), 0) as average
+		from `tabResto Bill` b where {PAID}""",
 		values,
 	)[0]
 	head.guests = frappe.db.sql(
@@ -293,11 +679,17 @@ def summary(filters):
 		and status != 'Cancelled' and business_date between %(start)s and %(end)s""",
 		values,
 	)[0][0]
-	head.refunded = frappe.db.sql(
-		"""select coalesce(sum(total), 0) from `tabResto Bill` where status = 'Refunded'
+	head.refunds, head.refunded = frappe.db.sql(
+		"""select count(*), coalesce(sum(paid), 0) from `tabResto Bill` where status = 'Refunded'
 		and business_date between %(start)s and %(end)s""",
 		values,
-	)[0][0]
+	)[0]
+	return head
+
+
+def summary(filters):
+	values = period(filters)
+	head = headline(values)
 	single_day = values["start"] == values["end"]
 	trend = rows(
 		f"""select {"hour(paid_at)" if single_day else "business_date"} as point, sum(total) as total, count(*) as bills

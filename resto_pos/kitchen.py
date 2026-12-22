@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, now_datetime
+from frappe.utils import cint, cstr, flt, now_datetime
 
 from resto_pos import orders
 from resto_pos.utils import lock, notify
@@ -64,6 +64,120 @@ def set_status(ticket_name, status):
 			station=ticket.station,
 		)
 	return ticket
+
+
+def reject(ticket_name, lines, reason, sold_out=False):
+	"""The kitchen turns down a whole ticket or some of its dishes, and says why.
+
+	The dishes come off the order, their ingredients go back, and the captain sees the reason until
+	someone confirms it. `lines` are rows of the ticket; empty means all of them.
+	"""
+	reason = cstr(reason).strip()[:140]
+	if not reason:
+		frappe.throw(_("Write why, so the captain can tell the guest."))
+	parents = sorted(
+		frappe.get_all("Resto Order Item", {"kot": ticket_name}, pluck="parent", distinct=True)
+	)
+	documents = [lock("Resto Order", name) for name in parents]
+	ticket = lock("Resto KOT", ticket_name)
+	if ticket.kot_type != "New" or ticket.status not in ("New", "Preparing"):
+		frappe.throw(_("Only a new or cooking ticket can be rejected."))
+	turned_down = [line for line in ticket.items if not line.cancelled and (not lines or line.name in lines)]
+	if not turned_down:
+		frappe.throw(_("Choose the dishes to reject."))
+
+	wanted = [[line, flt(line.qty)] for line in turned_down]
+	names = {}
+	for order in documents:
+		if order.status not in orders.OPEN:
+			continue
+		picks = rows_for(order, ticket.name, wanted)
+		if not picks:
+			continue
+		for row, qty in picks:
+			names[row.item_name] = names.get(row.item_name, 0) + qty
+		paid = any(flt(row.billed_qty) for row, _qty in picks)
+		orders.cancel_rows(
+			order,
+			[{"row": row.name, "qty": qty} for row, qty in picks],
+			reason,
+			keep_served=True,
+			include_paid=True,
+			rejected_kot=ticket.name,
+		)
+		dishes = ", ".join(f"{cint(qty)}× {row.item_name}" for row, qty in picks)
+		alert = _("Kitchen rejected {0}: {1}").format(dishes, reason)
+		if paid:
+			alert += " " + _("Already paid: refund the bill, then bill the other dishes again.")
+		order.alert = "\n".join(filter(None, (order.alert, alert)))[:1000]
+		orders.save(order)
+
+	ticket.reload()
+	ticket.update({"reject_reason": reason, "rejected_by": frappe.session.user, "rejected_at": now_datetime()})
+	if ticket.status == "Cancelled":
+		ticket.status = "Rejected"
+	save_ticket(ticket)
+	if sold_out:
+		for item in {line.item for line in turned_down}:
+			frappe.db.set_value("Resto Menu Item", item, "available", 0)
+		notify("menu")
+	notify(
+		"rejected",
+		token=ticket.token,
+		table=ticket.table_no,
+		station=ticket.station,
+		reason=reason,
+		dishes=", ".join(f"{cint(qty)}× {name}" for name, qty in names.items()),
+	)
+	return ticket
+
+
+def rows_for(order, ticket_name, wanted):
+	"""[(order row, quantity)] behind some ticket lines. A combo is always turned down as a whole."""
+	combos = {row.combo_key: row for row in order.items if row.is_combo}
+	names = {key: row.item_name for key, row in combos.items()}
+	picks = {}
+	spare = {row.name: flt(row.qty) for row in order.items}
+	for need in wanted:
+		line, left = need
+		# Two guests may have the same dish on one ticket, so the closest row goes first.
+		for row in sorted(order.items, key=lambda row: (row.seat != line.seat, row.qty != line.qty, row.idx)):
+			if left <= 0:
+				break
+			if row.kot != ticket_name or row.kitchen_status not in orders.COOKING:
+				continue
+			if spare[row.name] <= 0 or not orders.same_dish(line, row, names):
+				continue
+			target = combos[row.combo_key] if row.is_part else row
+			taken = min(spare[row.name], left)
+			spare[row.name] -= taken
+			left -= taken
+			whole = target.is_combo or flt(target.billed_qty)
+			before = picks[target.name][1] if target.name in picks else 0
+			picks[target.name] = (target, flt(target.qty) if whole else before + taken)
+		need[1] = left
+	return list(picks.values())
+
+
+def finish_order(order):
+	"""Close every ticket of an order whose food was already handed over."""
+	rows = [row for row in order.items if row.kitchen_status in (*orders.COOKING, "Ready")]
+	names = {row.kot for row in rows if row.kot}
+	for row in rows:
+		row.kitchen_status = "Served"
+	orders.save(order)
+	if names:
+		now = now_datetime()
+		frappe.db.sql(
+			"""update `tabResto KOT` k set k.status = 'Served', k.served_at = %(now)s, k.modified = %(now)s,
+				k.started_at = coalesce(k.started_at, k.sent_at), k.ready_at = coalesce(k.ready_at, k.sent_at)
+			where k.name in %(names)s and k.status in %(active)s and not exists (
+				select 1 from `tabResto Order Item` i where i.kot = k.name
+				and i.kitchen_status in ('Sent', 'Preparing', 'Ready')
+			)""",
+			{"now": now, "names": tuple(names), "active": ACTIVE},
+		)
+		notify("kitchen")
 
 
 def save_ticket(ticket):
