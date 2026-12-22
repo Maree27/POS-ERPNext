@@ -31,7 +31,7 @@
 					<li v-for="line in kot.items" :key="line.name" :class="{ done: line.done, gone: line.cancelled || kot.kot_type === 'Cancel' }">
 						<button :disabled="!canCook || line.cancelled || kot.kot_type === 'Cancel' || kot.status === 'Ready'" :aria-pressed="!!line.done" @click="tick(kot, line)">
 							<b>{{ $qty(line.qty) }}</b>
-							<span class="grow">{{ line.item_name }}<small v-if="line.addons" class="extra">+ {{ line.addons }}</small><small v-if="line.combo" class="combo">{{ line.combo }}</small><small v-if="line.notes">{{ line.notes }}</small><small v-if="line.reject_reason">Rejected: {{ line.reject_reason }}</small></span>
+							<span class="grow">{{ line.item_name }}<small v-if="line.notes && kot.kot_type !== 'Cancel'" class="cook-note"><Icon name="note" />{{ line.notes }}</small><small v-if="line.addons" class="extra">+ {{ line.addons }}</small><small v-if="line.combo" class="combo">{{ line.combo }}</small><small v-if="line.notes && kot.kot_type === 'Cancel'">{{ line.notes }}</small><small v-if="line.reject_reason">Rejected: {{ line.reject_reason }}</small></span>
 							<small v-if="line.seat" class="seat">P{{ line.seat }}</small>
 							<Icon v-if="line.done" name="check" />
 						</button>

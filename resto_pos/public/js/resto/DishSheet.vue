@@ -33,12 +33,9 @@
 			</fieldset>
 		</template>
 
-		<fieldset class="options">
-			<legend>Kitchen note</legend>
-			<div v-if="boot.quick_notes.length" class="chips">
-				<button v-for="note in boot.quick_notes" :key="note" type="button" class="chip" :class="{ on: noteList.includes(note) }" :aria-pressed="noteList.includes(note)" @click="toggleNote(note)">{{ note }}</button>
-			</div>
-			<label class="note-input"><span class="sr">Anything else</span><input v-model="notes" maxlength="140" placeholder="Anything else" /></label>
+		<fieldset v-if="noteTargets.length" class="options">
+			<legend>{{ noteTargets.length > 1 ? "Notes for each dish" : "Note for the kitchen" }}<small>Optional</small></legend>
+			<NoteField v-model="notes" :targets="noteTargets" />
 		</fieldset>
 		<fieldset v-if="people.length" class="options">
 			<legend>Who is it for?</legend>
@@ -63,12 +60,14 @@
 
 <script>
 import { combosWith } from "./rules";
-import { boot, state } from "./store";
+import { state } from "./store";
+import NoteField from "./NoteField.vue";
 
 const MAX_ADDONS = 20;
 
 /** Picks the parts of a combo, add-ons, a note and a person for one dish. Used for new and changed lines. */
 export default {
+	components: { NoteField },
 	props: {
 		/** A combo slot choice that is already made. */
 		preset: { type: String, default: "" },
@@ -82,18 +81,19 @@ export default {
 	data() {
 		const picked = {};
 		const chosen = {};
+		const notes = { "": this.line?.notes || "" };
 		const parts = this.line?.parts || [];
 		for (const slot of this.dish.slots) {
 			const before = parts.find((part) => slot.choices.some((row) => row.name === part.choice));
 			picked[slot.slot] = before?.choice || slot.choices.find((row) => row.name === this.preset)?.name || (slot.choices.length === 1 ? slot.choices[0].name : null);
+			if (before) notes[before.choice] = before.notes ?? this.line.notes ?? "";
 			if (before) chosen[slot.slot] = Object.fromEntries(before.addons.map((row) => [row.addon, row.count]));
 		}
 		if (this.line && !this.dish.is_combo) chosen[""] = Object.fromEntries((this.line.addons || []).map((row) => [row.addon, row.count]));
 		return {
-			boot,
 			picked,
 			chosen, // {slot, or "" for the dish itself: {add-on id: count}}
-			notes: this.line?.notes || "",
+			notes, // {combo choice, or "" for the dish itself: text}
 			seat: this.line?.seat ?? this.person,
 			qty: this.line?.qty || 1,
 			tried: false,
@@ -127,8 +127,9 @@ export default {
 			const extras = this.targets.reduce((sum, target) => sum + target.qty * this.addonsOf(target).reduce((all, row) => all + row.count * row.price, 0), 0);
 			return base + swaps + extras;
 		},
-		noteList() {
-			return this.notes.split(", ").filter(Boolean);
+		noteTargets() {
+			if (!this.dish.is_combo) return [{ key: "", name: this.dish.name }];
+			return this.parts.map(({ choice }) => ({ key: choice.name, name: this.label(choice) }));
 		},
 		missing() {
 			const slot = this.choosable.find((row) => !this.picked[row.slot]);
@@ -188,19 +189,16 @@ export default {
 		words(addons) {
 			return addons.map((row) => (row.count > 1 ? `${row.count}× ${row.name}` : row.name)).join(", ");
 		},
-		toggleNote(note) {
-			this.notes = (this.noteList.includes(note) ? this.noteList.filter((row) => row !== note) : [...this.noteList, note]).join(", ").slice(0, 140);
-		},
 		save() {
 			this.tried = true;
 			if (this.missing) return;
 			const own = this.targets.map((target) => this.addonsOf(target));
 			const combo = this.dish.is_combo;
-			const parts = combo ? this.parts.map((part, index) => ({ choice: part.choice.name, addons: own[index] })) : [];
+			const parts = combo ? this.parts.map((part, index) => ({ choice: part.choice.name, addons: own[index], notes: (this.notes[part.choice.name] || "").trim() })) : [];
 			const details = combo
 				? this.parts.map((part, index) => this.label(part.choice) + (own[index].length ? ` (${this.words(own[index])})` : ""))
 				: own[0].length ? [this.words(own[0])] : [];
-			this.$emit("save", { qty: this.qty, rate: this.rate, seat: this.seat, notes: this.notes.trim(), addons: combo ? [] : own[0], parts, details });
+			this.$emit("save", { qty: this.qty, rate: this.rate, seat: this.seat, notes: combo ? "" : this.notes[""].trim(), addons: combo ? [] : own[0], parts, details });
 		},
 	},
 };
