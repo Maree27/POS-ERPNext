@@ -196,7 +196,7 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 	rows = frappe.db.sql(
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
 			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
-			o.alert, o.rider, o.cancel_reason,
+			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.delivery_charge,
 			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i
@@ -207,7 +207,7 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 		values,
 		as_dict=True,
 	)
-	for row in rows:
+	for row in billing.show_payable(rows):
 		row.promised_in = int((row.promised_at - now).total_seconds()) if row.promised_at else None
 		row.promised_at = str(row.promised_at)[:16] if row.promised_at else None
 		row.open_seconds = seconds_since(row.opened_at, now)
@@ -220,7 +220,8 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 	)
 	if state != "open" and not cint(start):
 		summary = frappe.db.sql(
-			f"""select count(*) as orders, coalesce(sum(if(o.status = 'Completed', o.total, 0)), 0) as total,
+			f"""select count(*) as orders, coalesce(sum(if(o.status = 'Completed',
+					(select sum(b.total) from `tabResto Bill` b where b.resto_order = o.name), 0)), 0) as total,
 				coalesce(sum(o.status = 'Cancelled'), 0) as cancelled
 			from `tabResto Order` o where {where}""",
 			values,

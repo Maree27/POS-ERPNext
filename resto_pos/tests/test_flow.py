@@ -809,6 +809,38 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertIn(order["name"], [row.name for row in found["orders"]])
 		self.assertGreaterEqual(found["summary"].orders, 1)
 
+	def test_lists_show_what_guests_pay(self):
+		self.as_user("cashier")
+		self.open_shift()
+		order = orders.submit(
+			details={
+				"order_type": "Take Away",
+				"customer_name": "Lists Guest",
+				"phone": "0300-7770001",
+				"delivery_mode": "Delivery",
+				"address": "House 1",
+				"delivery_charge": 150,
+				"client_id": frappe.generate_hash(length=12),
+			},
+			lines=[{"item": "French Fries", "qty": 1, "client_id": frappe.generate_hash(length=12)}],
+		)
+		billing.set_discount(order["name"], kind="Amount", value=20, reason="Late")
+
+		def listed(state):
+			return next(r for r in orders.list_orders(state=state)["orders"] if r.name == order["name"])
+
+		self.assertEqual(listed("open").total, 450)
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.assertEqual(bill["total"], 450)
+		self.pay(order["name"], bill["name"], ("Cash", 450))
+		frappe.db.set_value("Resto Order", order["name"], "status", "Completed")
+		self.assertEqual(listed("closed").total, 450)
+
+		seated = self.order([{"item": "French Fries", "qty": 1}])
+		billing.set_discount(seated["name"], kind="Amount", value=20, reason="Late")
+		table = next(row for row in floor.get_floor()["tables"] if row.name == self.table)
+		self.assertEqual(table.orders[0].total, billing.open_checkout(seated["name"])["bills"][0]["total"])
+
 	def test_business_day_runs_past_midnight(self):
 		conf = frappe.get_single("Resto Settings")
 		conf.day_ends_at = 4

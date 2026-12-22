@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, flt
 
-from resto_pos import orders
+from resto_pos import billing, orders
 from resto_pos.api.orders import merge_orders
 from resto_pos.utils import api, notify, now_datetime, parse, seconds_since, settings
 
@@ -31,6 +31,7 @@ def get_floor():
 	)
 	open_orders = frappe.db.sql(
 		"""select o.name, o.token, o.table_no, o.party, o.guests, o.status, o.payment_status, o.total,
+			o.order_type, o.discount_type, o.discount_value, o.delivery_charge,
 			o.customer_name, o.opened_at, o.alert, o.home_table, u.full_name as captain,
 			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since
@@ -40,7 +41,7 @@ def get_floor():
 		as_dict=True,
 	)
 	by_table = {}
-	for order in open_orders:
+	for order in billing.show_payable(open_orders):
 		order.open_seconds = seconds_since(order.pop("opened_at"), now)
 		order.waiting_seconds = seconds_since(order.pop("waiting_since"), now)
 		by_table.setdefault(order.table_no, []).append(order)
