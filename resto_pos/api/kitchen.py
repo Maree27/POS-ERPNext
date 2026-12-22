@@ -1,0 +1,70 @@
+import frappe
+from frappe.utils import cint
+
+from resto_pos import kitchen
+from resto_pos.utils import api, now_datetime, seconds_since
+
+LIMIT = 200
+
+
+@api("view_kitchen")
+def get_board(station=None):
+	"""Tickets for the kitchen screen, oldest first."""
+	now = now_datetime()
+	values = {"station": station, "limit": LIMIT, "active": kitchen.ACTIVE}
+	where = """((k.kot_type = 'New' and k.status in %(active)s) or (k.kot_type = 'Cancel' and k.status = 'New'))"""
+	if station:
+		where += " and k.station = %(station)s"
+	tickets = frappe.db.sql(
+		f"""select k.name, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party,
+			k.sent_at, k.started_at, k.ready_at, u.full_name as captain, o.channel, o.notes as order_notes
+		from `tabResto KOT` k
+		left join `tabUser` u on u.name = k.captain
+		left join `tabResto Order` o on o.name = k.resto_order
+		where {where} order by k.sent_at limit %(limit)s""",
+		values,
+		as_dict=True,
+	)
+	by_name = {ticket.name: ticket for ticket in tickets}
+	for ticket in tickets:
+		ticket.age = seconds_since(ticket.sent_at, now)
+		# A finished ticket keeps the time it took, so its colour stops changing.
+		ticket.took = seconds_since(ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
+		ticket.sent_at = ticket.sent_at.strftime("%H:%M")
+		ticket.pop("started_at")
+		ticket.pop("ready_at")
+		ticket["items"] = []
+	if tickets:
+		for row in frappe.get_all(
+			"Resto KOT Item",
+			filters={"parent": ["in", list(by_name)]},
+			fields=["name", "parent", "item_name", "qty", "seat", "notes", "done", "cancelled"],
+			order_by="idx asc",
+		):
+			by_name[row.pop("parent")]["items"].append(row)
+	counts = frappe.db.sql(
+		f"""select k.station, k.status, count(*) as tickets from `tabResto KOT` k
+		where {where.replace(" and k.station = %(station)s", "")} and k.kot_type = 'New'
+		group by k.station, k.status""",
+		values,
+		as_dict=True,
+	)
+	return {"tickets": tickets, "counts": counts}
+
+
+@api("run_kitchen", write=True)
+def set_status(ticket, status):
+	return {"status": kitchen.set_status(ticket, status).status}
+
+
+@api("serve", write=True)
+def serve_ticket(ticket):
+	return {"status": kitchen.set_status(ticket, "Served").status}
+
+
+@api("run_kitchen", write=True)
+def mark_line(ticket, line, done=1):
+	document = kitchen.mark_line(ticket, line, cint(done))
+	if document.status in ("New", "Preparing") and all(row.done or row.cancelled for row in document.items):
+		document = kitchen.set_status(ticket, "Ready")
+	return {"status": document.status}
