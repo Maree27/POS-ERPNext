@@ -81,12 +81,12 @@ def daily_sales(values):
 def dish_sales(values):
 	sold = rows(
 		"""
-		select i.item, max(i.item_name) as item_name, max(m.course) as course, sum(i.qty) as qty,
+		select i.item, max(i.item_name) as item_name, max(t.item_group) as item_group, sum(i.qty) as qty,
 			0 as in_combos, sum(i.amount) as amount,
 			100 * sum(i.amount) / nullif(sum(sum(i.amount)) over (), 0) as share
 		from `tabResto Bill` b
 		join `tabResto Bill Item` i on i.parent = b.name
-		left join `tabResto Menu Item` m on m.name = i.item
+		left join `tabItem` t on t.name = i.item
 		where b.status = 'Paid' and b.business_date between %(start)s and %(end)s
 		group by i.item order by amount desc""",
 		values,
@@ -95,11 +95,12 @@ def dish_sales(values):
 	# The money of a combo is on the combo itself. Its dishes are only counted.
 	for part in rows(
 		"""
-		select p.item, max(p.item_name) as item_name, max(p.course) as course, sum(p.qty * i.qty / c.qty) as qty
+		select p.item, max(p.item_name) as item_name, max(t.item_group) as item_group, sum(p.qty * i.qty / c.qty) as qty
 		from `tabResto Bill` b
 		join `tabResto Bill Item` i on i.parent = b.name
 		join `tabResto Order Item` c on c.name = i.order_item and c.is_combo = 1
 		join `tabResto Order Item` p on p.parent = c.parent and p.combo_key = c.combo_key and p.is_part = 1
+		left join `tabItem` t on t.name = p.item
 		where b.status = 'Paid' and b.business_date between %(start)s and %(end)s
 		group by p.item order by qty desc""",
 		values,
@@ -111,7 +112,7 @@ def dish_sales(values):
 		row.in_combos = part.qty
 	return [
 		column("item_name", _("Dish"), "Data", 200),
-		column("course", _("Course"), "Data", 140),
+		column("item_group", _("Item Group"), "Link", 160, "Item Group"),
 		column("qty", _("Sold"), "Float", 90),
 		column("in_combos", _("Sold in Combos"), "Float", 130),
 		column("amount", _("Sales"), "Currency"),
@@ -318,18 +319,18 @@ def average_bill(values):
 	)
 
 
-def course_sales(values):
+def item_group_sales(values):
 	return [
-		column("course", _("Course"), "Data", 180),
+		column("item_group", _("Item Group"), "Link", 180, "Item Group"),
 		column("qty", _("Sold"), "Float", 90),
 		column("amount", _("Sales"), "Currency"),
 		column("share", _("Share (%)"), "Percent", 100, total=False),
 	], rows(
-		f"""select coalesce(m.course, 'Other') as course, sum(i.qty) as qty, sum(i.amount) as amount,
+		f"""select coalesce(t.item_group, 'Other') as item_group, sum(i.qty) as qty, sum(i.amount) as amount,
 			100 * sum(i.amount) / nullif(sum(sum(i.amount)) over (), 0) as share
 		from `tabResto Bill` b join `tabResto Bill Item` i on i.parent = b.name
-		left join `tabResto Menu Item` m on m.name = i.item
-		where {PAID} group by coalesce(m.course, 'Other') order by amount desc""",
+		left join `tabItem` t on t.name = i.item
+		where {PAID} group by coalesce(t.item_group, 'Other') order by amount desc""",
 		values,
 	)
 
@@ -602,8 +603,8 @@ def day_close(values):
 		add(_("Service"), " · ".join(filter(None, (row.order_type, row.channel))), row.orders, row.total)
 	for row in payment_modes(values)[1]:
 		add(_("Payments"), row["mode"], row.payments, row.net)
-	for row in course_sales(values)[1]:
-		add(_("Courses"), row.course, row.qty, row.amount)
+	for row in item_group_sales(values)[1]:
+		add(_("Item Groups"), row.item_group, row.qty, row.amount)
 	for row in [row for row in dish_sales(values)[1] if row.qty][:10]:
 		add(_("Top dishes"), row.item_name, row.qty, row.amount)
 	lost = cancelled(values)[1]
@@ -637,7 +638,7 @@ REPORTS = {
 	"payment_modes": payment_modes,
 	"bill_register": bill_register,
 	"dish_sales": dish_sales,
-	"course_sales": course_sales,
+	"item_group_sales": item_group_sales,
 	"addon_sales": addon_sales,
 	"table_sales": table_sales,
 	"staff_sales": staff_sales,

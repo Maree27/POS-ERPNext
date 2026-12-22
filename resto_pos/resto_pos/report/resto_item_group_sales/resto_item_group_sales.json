@@ -9,11 +9,11 @@
  "modified": "2026-12-22 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
- "name": "Resto Course Sales",
+ "name": "Resto Item Group Sales",
  "owner": "Administrator",
  "prepared_report": 0,
  "ref_doctype": "Resto Bill",
- "report_name": "Resto Course Sales",
+ "report_name": "Resto Item Group Sales",
  "report_type": "Script Report",
  "roles": [
   {

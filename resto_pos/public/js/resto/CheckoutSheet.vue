@@ -253,7 +253,7 @@ export default {
 			if (read("print-kot")) printTickets(data.tickets);
 			if (data.bill.status === "Paid") {
 				toast(`${data.bill.label} paid`, "good");
-				if (read("print-receipt")) printBill(data.order, data.bill, data.taxes);
+				if (read("print-receipt", !!boot.print_receipt)) printBill(data.order, data.bill, data.taxes);
 				if (data.order.payment_status === "Paid" && !this.lastChange) {
 					this.$emit("close");
 					if (data.order.status !== "Completed" && data.order.order_type !== "Dine In") go("orders");

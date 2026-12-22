@@ -37,17 +37,9 @@ INGREDIENTS = {
 	"Ice Cream": ("Litre", 30, 600, 5),
 }
 
-COURSES = [
-	("Combos", "#C2452D"),
-	("Burgers", "#F2A900"),
-	("Pizza", "#E4572E"),
-	("Mains", "#2E7D5B"),
-	("Sides", "#B8860B"),
-	("Drinks", "#2A7DA8"),
-	("Desserts", "#B0467A"),
-]
+ITEM_GROUPS = ("Combos", "Burgers", "Pizza", "Mains", "Sides", "Drinks", "Desserts")
 
-# name: (course, station, price, recipe)
+# name: (item group, station, price, recipe)
 DISHES = {
 	"Cheese Burger": ("Burgers", "Kitchen", 750, {"Burger Bun": 1, "Beef Patty": 1, "Cheese Slice": 1, "Lettuce": 0.02, "Tomato": 0.03, "Burger Sauce": 0.02}),
 	"Double Cheese Burger": ("Burgers", "Kitchen", 1050, {"Burger Bun": 1, "Beef Patty": 2, "Cheese Slice": 2, "Lettuce": 0.02, "Tomato": 0.03, "Burger Sauce": 0.03}),
@@ -234,6 +226,7 @@ def make_profile(company):
 		write_off_cost_center=defaults.cost_center,
 		cost_center=defaults.cost_center,
 		income_account=defaults.default_income_account,
+		allow_discount_change=1,
 		expense_account=defaults.default_expense_account,
 		payments=[{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "Card"}],
 	)
@@ -241,7 +234,7 @@ def make_profile(company):
 
 def make_menu(company, profile):
 	for group in ("Restaurant Dishes", "Restaurant Ingredients"):
-		insert("Item Group", group, item_group_name=group, parent_item_group=frappe.db.get_value("Item Group", {"is_group": 1, "parent_item_group": ["in", ("", None)]}))
+		insert("Item Group", group, item_group_name=group, is_group=int(group == "Restaurant Dishes"), parent_item_group=frappe.db.get_value("Item Group", {"is_group": 1, "parent_item_group": ["in", ("", None)]}))
 	for uom in ("Nos", "Kg", "Litre"):
 		insert("UOM", uom, uom_name=uom)
 	for name, (uom, _qty, rate, reorder) in INGREDIENTS.items():
@@ -257,15 +250,14 @@ def make_menu(company, profile):
 			safety_stock=reorder,
 			valuation_rate=rate,
 		)
-	for order, (course, color) in enumerate(COURSES):
-		insert("Resto Menu Course", course, course_name=course, color=color, sort_order=order)
-	for order, (name, (course, station, price, recipe)) in enumerate(DISHES.items()):
+	make_item_groups()
+	for order, (name, (group, station, price, recipe)) in enumerate(DISHES.items()):
 		insert(
 			"Item",
 			name,
 			item_code=name,
 			item_name=name,
-			item_group="Restaurant Dishes",
+			item_group=group,
 			stock_uom="Nos",
 			is_stock_item=0,
 			is_sales_item=1,
@@ -289,16 +281,25 @@ def make_menu(company, profile):
 			name,
 			item=name,
 			menu_name=name,
-			course=course,
 			station=station,
-			price=price,
 			online_price=round(price * 1.1, -1),
 			sort_order=order,
 		)
-
+		set_price(name, price)
 
 	make_addons()
 	make_combos()
+
+
+def make_item_groups():
+	for group in ITEM_GROUPS:
+		insert("Item Group", group, item_group_name=group, parent_item_group="Restaurant Dishes")
+
+
+def set_price(item, price):
+	price_list = frappe.get_cached_doc("POS Profile", "Restaurant").selling_price_list
+	if not frappe.db.exists("Item Price", {"item_code": item, "price_list": price_list}):
+		insert("Item Price", None, item_code=item, price_list=price_list, price_list_rate=price)
 
 
 def add_choices():
@@ -308,7 +309,7 @@ def add_choices():
 	"""
 	if not all(frappe.db.exists("Resto Menu Item", name) for name in DISHES):
 		frappe.throw(_("Create the sample restaurant first."))
-	insert("Resto Menu Course", "Combos", course_name="Combos", color=dict(COURSES)["Combos"], sort_order=-1)
+	make_item_groups()
 	make_addons()
 	make_combos()
 	frappe.db.commit()  # nosemgrep: run from the command line
@@ -341,7 +342,7 @@ def make_combos():
 			name,
 			item_code=name,
 			item_name=name,
-			item_group="Restaurant Dishes",
+			item_group="Combos",
 			stock_uom="Nos",
 			is_stock_item=0,
 			is_sales_item=1,
@@ -351,8 +352,6 @@ def make_combos():
 			name,
 			item=name,
 			menu_name=name,
-			course="Combos",
-			price=price,
 			online_price=round(price * 1.1, -1),
 			sort_order=order - len(COMBOS),
 			is_combo=1,
@@ -362,6 +361,7 @@ def make_combos():
 				for dish, qty, extra in options
 			],
 		)
+		set_price(name, price)
 
 
 def make_floor():

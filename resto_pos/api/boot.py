@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import cint, flt
 
-from resto_pos import billing, choices, stock
+from resto_pos import billing, choices, menu, stock
 from resto_pos.permissions import MANAGER, capabilities
 from resto_pos.utils import api, notify, now_datetime, revision, settings
 
@@ -33,7 +33,7 @@ def boot_data():
 		),
 		# Enough to work out a bill while the server cannot be reached.
 		"service_charge_percent": flt(conf.service_charge_percent),
-		"round_total_to": flt(conf.round_total_to),
+		"round_total_to": billing.rounding_step(),
 		"taxes": [],
 		"receipt_header": conf.receipt_header,
 		"receipt_footer": conf.receipt_footer,
@@ -46,6 +46,9 @@ def boot_data():
 			"Resto Online Channel", filters={"disabled": 0}, pluck="name", order_by="name asc"
 		),
 		"payment_modes": [],
+		"print_receipt": 0,
+		"hide_images": 0,
+		"hide_unavailable": 0,
 		"currency": {},
 	}
 	if conf.pos_profile:
@@ -58,6 +61,13 @@ def boot_data():
 			}
 			for row in pos.payments
 		]
+		data.update(
+			{
+				"print_receipt": cint(pos.print_receipt_on_order_complete),
+				"hide_images": cint(pos.hide_images),
+				"hide_unavailable": cint(pos.hide_unavailable_items),
+			}
+		)
 		data["taxes"] = [
 			{"label": tax.description, "rate": tax.rate, "inclusive": tax.inclusive} for tax in billing.tax_rows(pos)
 		]
@@ -74,20 +84,22 @@ def boot_data():
 @api("view_floor")
 def get_menu():
 	"""The menu with prices and how many portions the stock still covers."""
-	courses = frappe.get_all(
-		"Resto Menu Course", fields=["name", "color"], order_by="sort_order asc, name asc"
-	)
 	dishes = frappe.db.sql(
-		"""select m.item, m.menu_name as name, m.course, m.station, m.price, m.online_price, m.available,
+		"""select m.item, m.menu_name as name, i.item_group as `group`, m.station, m.price, m.online_price, m.available,
 			m.description, m.is_combo, coalesce(nullif(m.image, ''), i.image) as image
 		from `tabResto Menu Item` m join `tabItem` i on i.name = m.item
 		where i.disabled = 0
 		order by m.sort_order, m.menu_name""",
 		as_dict=True,
 	)
+	menu.use_list_prices(dishes)
+	tabs = menu.tabs({dish.group for dish in dishes})
+	shown = {tab["name"] for tab in tabs}
 	portions = stock.portions_left() if settings().pos_profile else {}
 	linked, groups, slots = choices.dish_groups(), choices.addon_groups(), choices.combo_slots()
 	for dish in dishes:
+		# Still sent, because a combo may contain it.
+		dish.hidden = int(dish.group not in shown)
 		dish.portions = portions.get(dish["item"])
 		dish.groups = [name for name in linked.get(dish["item"], []) if name in groups]
 	by_item = {dish["item"]: dish for dish in dishes}
@@ -100,7 +112,7 @@ def get_menu():
 			left = portions.get(addon.pop("item"))
 			qty = flt(addon.pop("qty"))
 			addon.portions = int(left / qty) if left is not None and qty else None
-	return {"courses": courses, "dishes": dishes, "addon_groups": groups, "policy": settings().stock_policy}
+	return {"tabs": tabs, "dishes": dishes, "addon_groups": groups, "policy": settings().stock_policy}
 
 
 def fill_combo(combo, by_item):

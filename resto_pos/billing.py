@@ -11,7 +11,7 @@ from frappe.utils import cint, cstr, flt, now_datetime
 
 from resto_pos import choices, orders, stock
 from resto_pos.kitchen import close_tickets
-from resto_pos.permissions import can
+from resto_pos.permissions import can, pos_profile
 from resto_pos.recipes import stock_line
 from resto_pos.utils import business_date, lock, money, notify, profile, settings
 
@@ -41,6 +41,14 @@ def tax_rows(pos=None):
 	]
 
 
+def rounding_step():
+	"""Totals are rounded to this amount, unless the POS Profile switches rounding off."""
+	pos = pos_profile()
+	if pos and cint(pos.disable_rounded_total):
+		return 0
+	return flt(settings().round_total_to)
+
+
 def totals(subtotal, order_type, discount=0, delivery=0):
 	"""Everything between the dish prices and the amount to pay."""
 	conf = settings()
@@ -56,7 +64,7 @@ def totals(subtotal, order_type, discount=0, delivery=0):
 		service = money(after * flt(conf.service_charge_percent) / 100)
 	delivery = money(delivery)
 	exact = money(after + extra_tax + service + delivery)
-	total, step = exact, flt(conf.round_total_to)
+	total, step = exact, rounding_step()
 	if step > 0:
 		total = money(int(exact / step + 0.5) * step)
 	return {

@@ -12,13 +12,16 @@
 		<div v-else class="menu-list boxed">
 			<button v-for="row in staff" :key="row.name" @click="edit(row)">
 				<span class="grow"><b>{{ row.full_name }}</b><small>{{ row.name }}{{ row.enabled ? "" : ", account is switched off" }}</small></span>
-				<span class="pills"><span v-for="role in row.roles" :key="role" class="pill Open">{{ short(role) }}</span><span v-if="row.locked" class="pill">System Manager</span><span v-if="!row.roles.length && !row.locked" class="muted">No restaurant role</span></span>
+				<span class="pills"><span v-for="role in row.roles" :key="role" class="pill Open">{{ short(role) }}</span><span v-if="row.locked" class="pill">System Manager</span><span v-if="row.left_out" class="pill Unpaid">Not on POS Profile</span><span v-if="!row.roles.length && !row.locked" class="muted">No restaurant role</span></span>
 			</button>
 		</div>
 
 		<Sheet v-if="picked" :title="picked.full_name" :subtitle="picked.name" @close="picked = null">
 			<p v-if="picked.locked" class="hint">System Managers can do everything. Change this account in ERPNext.</p>
-			<RolePicker v-else v-model="roles" />
+			<template v-else>
+				<p v-if="picked.left_out" class="call-out">The POS Profile lists who may use the POS, and this person is not on it. Saving a role adds them.</p>
+				<RolePicker v-model="roles" />
+			</template>
 			<template v-if="!picked.locked" #actions><button class="btn primary wide" :disabled="busy" @click="save">Save roles</button></template>
 		</Sheet>
 		<Sheet v-if="adding" title="Add staff" subtitle="They sign in with this email and password." @close="adding = null">
