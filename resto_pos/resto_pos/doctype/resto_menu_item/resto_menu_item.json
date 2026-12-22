@@ -8,7 +8,6 @@
  "field_order": [
   "item",
   "menu_name",
-  "course",
   "station",
   "column_break_1",
   "price",
@@ -46,15 +45,6 @@
    "label": "Name on Menu"
   },
   {
-   "fieldname": "course",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Course",
-   "options": "Resto Menu Course",
-   "reqd": 1
-  },
-  {
    "fieldname": "station",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -72,8 +62,8 @@
    "fieldname": "price",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Price",
-   "reqd": 1
+   "label": "Fallback Price",
+   "description": "Used when the item has no price in the POS Profile's price list."
   },
   {
    "description": "Used for online orders when set.",
@@ -162,7 +152,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 07:00:00.000000",
+ "modified": "2026-12-22 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Menu Item",

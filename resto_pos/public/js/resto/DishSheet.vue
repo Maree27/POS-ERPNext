@@ -1,5 +1,5 @@
 <template>
-	<Sheet :title="dish.name" :subtitle="dish.is_combo ? 'Combo' : dish.course" @close="$emit('close')">
+	<Sheet :title="dish.name" :subtitle="dish.is_combo ? 'Combo' : dish.group" @close="$emit('close')">
 		<div v-if="combos.length" class="option-grid one">
 			<button v-for="row in combos" :key="row.combo.item" type="button" class="option upsell" @click="$emit('combo', row)"><Icon name="plus" /><span class="grow">Make it a {{ row.combo.name }}<small>{{ row.with }}</small></span><b>{{ $money(online && row.combo.online_price ? row.combo.online_price : row.combo.price) }}</b></button>
 		</div>

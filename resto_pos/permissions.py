@@ -45,6 +45,9 @@ CAPABILITIES = {
 	"manage_staff": (MANAGER,),
 }
 
+# Only while the POS Profile has "Allow User to Edit Discount" on.
+DISCOUNTS = ("discount", "discount_over_limit")
+
 # A manager can never lock every manager out of these.
 LOCKED = {("edit_settings", MANAGER), ("manage_staff", MANAGER), ("view_floor", MANAGER)}
 
@@ -109,13 +112,42 @@ def matrix():
 	return result
 
 
+def pos_profile():
+	"""The chosen POS Profile, or None while the restaurant is not set up."""
+	name = frappe.get_cached_doc("Resto Settings").pos_profile
+	return frappe.get_cached_doc("POS Profile", name) if name else None
+
+
+def listed_users():
+	"""Users on the POS Profile. An empty list means everyone with a restaurant role, as in ERPNext."""
+	pos = pos_profile()
+	return {row.user for row in pos.applicable_for_users} if pos else set()
+
+
+def left_out(user):
+	"""True when the POS Profile lists its users and this one is not among them."""
+	listed = listed_users()
+	return bool(listed) and user not in listed
+
+
 def capabilities(user=None):
+	"""What someone may do: their roles, within what the POS Profile allows."""
 	user = user or frappe.session.user
 	if user == "Guest":
 		return []
+	allowed = by_role(user)
+	pos = pos_profile()
+	if pos and not pos.allow_discount_change:
+		allowed = [capability for capability in allowed if capability not in DISCOUNTS]
+	return allowed
+
+
+def by_role(user):
 	roles = set(frappe.get_roles(user))
 	if user == "Administrator" or "System Manager" in roles:
 		return list(CAPABILITIES)
+	if left_out(user):
+		return []
 	return [capability for capability, allowed in matrix().items() if roles & allowed]
 
 
@@ -125,6 +157,10 @@ def can(capability, user=None):
 
 def require(capability):
 	if not can(capability):
+		if left_out(frappe.session.user) and not by_role(frappe.session.user):
+			frappe.throw(_("You are not listed on the POS Profile. Ask a manager."), frappe.PermissionError)
+		if capability in DISCOUNTS and capability in by_role(frappe.session.user):
+			frappe.throw(_("Discounts are switched off on the POS Profile."), frappe.PermissionError)
 		frappe.throw(_("Your role does not allow this. Ask a manager."), frappe.PermissionError)
 
 

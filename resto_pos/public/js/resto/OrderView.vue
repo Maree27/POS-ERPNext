@@ -8,9 +8,9 @@
 				<div class="spacer"></div>
 				<label class="search"><Icon name="search" /><span class="sr">Search dishes</span><input v-model="search" type="search" placeholder="Search dishes" /></label>
 			</header>
-			<div class="courses" role="tablist">
-				<button role="tab" :aria-selected="!course" :class="{ on: !course }" @click="course = ''">All</button>
-				<button v-for="row in courses" :key="row.name" role="tab" :aria-selected="course === row.name" :class="{ on: course === row.name }" :style="{ '--tint': row.color }" @click="course = row.name">{{ row.name }}</button>
+			<div class="groups" role="tablist">
+				<button role="tab" :aria-selected="!group" :class="{ on: !group }" @click="group = ''">All</button>
+				<button v-for="row in tabs" :key="row.name" role="tab" :aria-selected="group === row.name" :class="{ on: group === row.name }" :style="{ '--tint': row.color }" @click="group = row.name">{{ row.name }}</button>
 			</div>
 			<div v-if="!state.menu" class="skeleton-grid"><i v-for="n in 12" :key="n"></i></div>
 			<div v-else-if="!dishes.length" class="empty">
@@ -20,7 +20,7 @@
 			</div>
 			<div v-else class="dishes">
 				<button v-for="dish in dishes" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="tapDish(dish)">
-					<DishArt :name="dish.name" :course="dish.course" :image="dish.image" :color="tint(dish.course)" />
+					<DishArt :name="dish.name" :group="dish.group" :image="dish.image" :color="tint(dish.group)" />
 					<span v-if="inCart(dish.item)" class="count">{{ inCart(dish.item) }}</span>
 					<span v-if="soldOut(dish)" class="flag bad">Sold out</span>
 					<span v-else-if="dish.portions !== null && dish.portions !== undefined && dish.portions <= 10" class="flag">{{ dish.portions > 0 ? `${dish.portions} left` : "Low stock" }}</span>
@@ -226,7 +226,7 @@ export default {
 			draft: this.id === "new" ? state.draft || read("draft") : null,
 			cart: [],
 			search: "",
-			course: "",
+			group: "",
 			person: 0,
 			extraPeople: 0,
 			picking: null, // {dish, line} while the dish sheet is open
@@ -270,13 +270,14 @@ export default {
 		cartKey() {
 			return "cart:" + (this.id === "new" ? "new:" + this.draft?.client_id : this.id);
 		},
-		courses() {
-			const used = new Set((this.state.menu?.dishes || []).map((dish) => dish.course));
-			return (this.state.menu?.courses || []).filter((row) => used.has(row.name));
+		tabs() {
+			return this.state.menu?.tabs || [];
 		},
 		dishes() {
 			const words = this.search.trim().toLowerCase();
-			return (this.state.menu?.dishes || []).filter((dish) => (words ? dish.name.toLowerCase().includes(words) : !this.course || dish.course === this.course));
+			return (this.state.menu?.dishes || [])
+				.filter((dish) => !dish.hidden && !(boot.hide_unavailable && this.soldOut(dish)))
+				.filter((dish) => (words ? dish.name.toLowerCase().includes(words) : !this.group || dish.group === this.group));
 		},
 		people() {
 			const seats = [...(this.order?.items || []), ...this.cart].map((row) => row.seat);
@@ -422,8 +423,8 @@ export default {
 		price(dish) {
 			return this.info.order_type === "Online" && dish.online_price ? dish.online_price : dish.price;
 		},
-		tint(course) {
-			return this.courses.find((row) => row.name === course)?.color || "#2E7D5B";
+		tint(group) {
+			return this.tabs.find((row) => row.name === group)?.color || "#2E7D5B";
 		},
 		soldOut(dish) {
 			return !dish.available || (this.state.menu.policy === "Block" && dish.portions !== null && dish.portions !== undefined && dish.portions < 1);

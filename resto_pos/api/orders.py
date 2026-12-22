@@ -3,7 +3,7 @@ from frappe import _
 from frappe.utils import add_to_date, cint, cstr
 
 from resto_pos import billing, choices, kitchen, orders
-from resto_pos.permissions import can, matrix, require
+from resto_pos.permissions import can, left_out, matrix, require
 from resto_pos.utils import api, day_bounds, now_datetime, parse, seconds_since
 
 PAGE = 60
@@ -239,13 +239,14 @@ def clear_alert(order):
 @api("move_order")
 def get_captains():
 	"""Staff who can take over an order."""
-	return frappe.db.sql(
+	staff = frappe.db.sql(
 		"""select distinct u.name, u.full_name from `tabUser` u
 		join `tabHas Role` r on r.parent = u.name and r.parenttype = 'User'
 		where u.enabled = 1 and r.role in %s order by u.full_name""",
 		[tuple(matrix()["take_order"]) or ("",)],
 		as_dict=True,
 	)
+	return [row for row in staff if not left_out(row.name)]
 
 
 @api("move_order", write=True)

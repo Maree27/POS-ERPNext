@@ -5,22 +5,24 @@ from frappe import _
 from frappe.utils import cint, cstr, validate_email_address
 
 from resto_pos import permissions
-from resto_pos.utils import api, notify, parse
+from resto_pos.utils import api, as_system, notify, parse
 
 PROTECTED = ("Administrator", "Guest")
 
 
 @api("manage_staff")
 def get_staff(search=None):
-	"""Everyone with a restaurant role. A search also finds other ERPNext users."""
-	conditions = "exists (select 1 from `tabHas Role` h where h.parent = u.name and h.role in %(roles)s)"
+	"""Everyone with a restaurant role or on the POS Profile. A search also finds other ERPNext users."""
+	listed = permissions.listed_users()
+	conditions = """(u.name in %(listed)s
+		or exists (select 1 from `tabHas Role` h where h.parent = u.name and h.role in %(roles)s))"""
 	if len(cstr(search).strip()) > 2:
 		conditions = "(u.full_name like %(like)s or u.name like %(like)s)"
 	users = frappe.db.sql(
 		f"""select u.name, u.full_name, u.enabled from `tabUser` u
 		where u.user_type = 'System User' and u.name not in %(protected)s and {conditions}
 		order by u.enabled desc, u.full_name limit 200""",
-		{"roles": permissions.ROLES, "like": f"%{cstr(search).strip()}%", "protected": PROTECTED},
+		{"roles": permissions.ROLES, "listed": tuple(listed) or ("",), "like": f"%{cstr(search).strip()}%", "protected": PROTECTED},
 		as_dict=True,
 	)
 	held = frappe.get_all(
@@ -32,7 +34,24 @@ def get_staff(search=None):
 		roles = {row.role for row in held if row.parent == user.name}
 		user.roles = [role for role in permissions.ROLES if role in roles]
 		user.locked = "System Manager" in roles
+		user.left_out = not user.locked and bool(listed) and user.name not in listed
 	return users
+
+
+def put_on_profile(user):
+	"""Add someone to the users of the POS Profile, when it lists any."""
+	pos = permissions.pos_profile()
+	if not pos or not permissions.left_out(user):
+		return
+	other = frappe.db.sql(
+		"""select 1 from `tabPOS Profile User` u join `tabPOS Profile` p on p.name = u.parent
+		where u.user = %s and u.default = 1 and p.company = %s and p.disabled = 0""",
+		(user, pos.company),
+	)
+	with as_system():
+		document = frappe.get_doc("POS Profile", pos.name)
+		document.append("applicable_for_users", {"user": user, "default": int(not other)})
+		document.save()
 
 
 def check_roles(roles):
@@ -59,6 +78,8 @@ def set_roles(user, roles):
 		document.append("roles", {"role": role})
 	document.flags.ignore_permissions = True
 	document.save()
+	if roles:
+		put_on_profile(user)
 
 
 @api("manage_staff", write=True)
@@ -84,6 +105,7 @@ def add_staff(full_name, email, password, roles):
 	)
 	user.flags.ignore_permissions = True
 	user.insert()
+	put_on_profile(user.name)
 	return user.name
 
 

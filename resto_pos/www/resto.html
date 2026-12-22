@@ -16,8 +16,13 @@
 	{% if no_access %}
 	<main class="gate">
 		<img src="/assets/resto_pos/images/logo.svg" alt="" width="64" height="64">
+		{% if left_out %}
+		<h1>You are not on the POS Profile</h1>
+		<p>Ask a manager to add {{ frappe.session.user | e }} under Settings, Staff, then reload this page.</p>
+		{% else %}
 		<h1>Your account has no POS role yet</h1>
 		<p>Ask a manager to give {{ frappe.session.user | e }} one of the restaurant roles in ERPNext, then reload this page.</p>
+		{% endif %}
 		<a class="btn primary" href="/desk">Open ERPNext</a>
 	</main>
 	{% else %}

@@ -793,3 +793,103 @@ class TestRestaurant(IntegrationTestCase):
 			columns, rows = run(name, {"from_date": today, "to_date": today})
 			self.assertTrue(columns)
 			self.assertIsInstance(rows, (list, tuple))
+
+	def profile(self, **values):
+		"""Change the POS Profile for one test. Tests are rolled back at the end of the class."""
+		pos = frappe.get_doc("POS Profile", settings().pos_profile)
+		before = {field: [row.as_dict() for row in pos.get(field)] if isinstance(value, list) else pos.get(field) for field, value in values.items()}
+
+		def put(changes):
+			frappe.set_user("Administrator")
+			document = frappe.get_doc("POS Profile", pos.name)
+			for field, value in changes.items():
+				document.set(field, value)
+			document.save()
+
+		put(values)
+		self.addCleanup(put, before)
+
+	def test_tabs_follow_item_groups(self):
+		menu = boot.get_menu()
+		self.assertEqual([tab["name"] for tab in menu["tabs"]][:3], ["Combos", "Burgers", "Pizza"])
+		self.assertTrue(all(tab["color"] for tab in menu["tabs"]))
+
+		# A group listed on the profile brings the groups below it. The list sets the order.
+		self.profile(item_groups=[{"item_group": "Drinks"}, {"item_group": "Combos"}])
+		menu = boot.get_menu()
+		self.assertEqual([tab["name"] for tab in menu["tabs"]], ["Drinks", "Combos"])
+		self.assertTrue(next(dish for dish in menu["dishes"] if dish.name == "French Fries").hidden)
+		self.as_user("captain")
+		with self.assertRaisesRegex(frappe.ValidationError, "does not sell"):
+			self.order([{"item": "French Fries", "qty": 1}])
+		# Its parts may come from groups that are not sold on their own.
+		self.assertTrue(self.order([self.meal()])["items"])
+
+		self.profile(item_groups=[{"item_group": "Restaurant Dishes"}])
+		self.assertEqual(len(boot.get_menu()["tabs"]), 7)
+
+	def test_prices_come_from_the_price_list(self):
+		price_list = frappe.db.get_value("POS Profile", settings().pos_profile, "selling_price_list")
+
+		def price():
+			return next(dish for dish in boot.get_menu()["dishes"] if dish.name == "French Fries")["price"]
+
+		def restore():
+			frappe.db.delete("Item Price", {"item_code": "French Fries"})
+			frappe.db.set_value("Resto Menu Item", "French Fries", "price", 320)
+
+		self.addCleanup(restore)
+		frappe.db.set_value("Resto Menu Item", "French Fries", "price", 111)
+		frappe.db.delete("Item Price", {"item_code": "French Fries"})
+		self.assertEqual(price(), 111)
+
+		# A restaurant invoice must not teach ERPNext a price.
+		sold = self.order([{"item": "French Fries", "qty": 1}])
+		self.as_user("cashier")
+		self.open_shift()
+		bill = billing.open_checkout(sold["name"])["bills"][0]
+		self.pay(sold["name"], bill["name"], ("Cash", bill["total"]))
+		frappe.set_user("Administrator")
+		invoicing.book(bill["name"])
+		self.assertTrue(frappe.db.get_value("Resto Bill", bill["name"], "invoice"))
+		self.assertEqual(price(), 111)
+
+		def add(rate, **values):
+			frappe.get_doc({"doctype": "Item Price", "item_code": "French Fries", "price_list": price_list, "price_list_rate": rate, **values}).insert()
+
+		add(320, valid_from="2020-01-01")
+		self.assertEqual(price(), 320)
+		add(300, valid_from=add_to_date(now_datetime(), days=-1).date())
+		add(500, valid_from=add_to_date(now_datetime(), days=5).date())
+		self.assertEqual(price(), 300)
+		order = self.order([{"item": "French Fries", "qty": 2}], table=self.make_table())
+		self.assertEqual(order["totals"]["total"], 600)
+
+	def test_profile_lists_who_may_use_the_pos(self):
+		self.assertTrue(can("take_order", USERS["captain"]))
+		self.profile(applicable_for_users=[{"user": USERS["manager"], "default": 1}])
+		self.assertFalse(can("take_order", USERS["captain"]))
+		self.assertTrue(can("take_order", "Administrator"))
+		self.as_user("captain")
+		with self.assertRaisesRegex(frappe.PermissionError, "not listed"):
+			boot.get_menu()
+
+		self.as_user("manager")
+		self.assertTrue(next(row for row in staff.get_staff() if row.name == USERS["captain"]).left_out)
+		staff.set_roles(USERS["captain"], ["Resto Captain"])
+		self.assertTrue(can("take_order", USERS["captain"]))
+		added = staff.add_staff("New Person", f"{frappe.generate_hash(length=8)}@resto.example", "Resto#Demo2026", ["Resto Cashier"])
+		self.assertTrue(can("take_payment", added))
+		self.assertEqual(frappe.session.user, USERS["manager"])
+
+	def test_profile_switches_discount_and_rounding(self):
+		frappe.db.set_single_value("Resto Settings", "round_total_to", 50)
+		frappe.clear_document_cache("Resto Settings", "Resto Settings")
+		order = self.order([{"item": "French Fries", "qty": 1}])
+		self.assertEqual(order["totals"]["total"] % 50, 0)
+		self.profile(allow_discount_change=0, disable_rounded_total=1)
+		self.assertEqual(orders.get_order(order["name"])["totals"]["rounding"], 0)
+		self.as_user("supervisor")
+		self.assertFalse(can("discount"))
+		with self.assertRaisesRegex(frappe.PermissionError, "switched off"):
+			billing.set_discount(order["name"], "Percent", 5, "Guest waited")
