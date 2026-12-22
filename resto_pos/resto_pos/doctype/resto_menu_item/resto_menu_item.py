@@ -3,13 +3,14 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from resto_pos.menu import list_prices
 from resto_pos.recipes import clear_cache
 from resto_pos.utils import notify
 
 
 class RestoMenuItem(Document):
 	def validate(self):
-		if self.price < 0 or (self.online_price or 0) < 0:
+		if flt(self.price) < 0 or (self.online_price or 0) < 0:
 			frappe.throw(_("A price cannot be negative."))
 		if self.is_combo:
 			self.validate_combo()
@@ -21,6 +22,18 @@ class RestoMenuItem(Document):
 			bom = frappe.db.get_value("BOM", self.bom, ["item", "docstatus"], as_dict=True)
 			if bom.item != self.item or bom.docstatus != 1:
 				frappe.throw(_("The recipe must be a submitted BOM of {0}.").format(self.item))
+
+		self.warn_without_price()
+
+	def warn_without_price(self):
+		if not flt(self.price) and not list_prices([self.item]):
+			frappe.msgprint(
+				_("{0} has no price, so it is free. Add an Item Price to the price list of the POS Profile.").format(
+					self.menu_name or self.item
+				),
+				indicator="orange",
+				alert=True,
+			)
 
 	def validate_combo(self):
 		# The dishes in a combo bring their own station, recipe and add-ons.

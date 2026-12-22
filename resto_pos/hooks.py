@@ -29,7 +29,10 @@ doc_events = {
 		"on_update_after_submit": "resto_pos.recipes.clear_cache",
 		"on_cancel": "resto_pos.recipes.clear_cache",
 	},
-	"Item": {"on_update": "resto_pos.recipes.clear_cache"},
+	"Item": {"on_update": ["resto_pos.recipes.clear_cache", "resto_pos.menu.item_changed"]},
+	"Item Price": {"on_update": "resto_pos.menu.item_changed", "on_trash": "resto_pos.menu.item_changed"},
+	"Item Group": {"on_update": "resto_pos.menu.group_changed"},
+	"POS Profile": {"on_update": "resto_pos.menu.profile_changed"},
 }
 
 scheduler_events = {

@@ -1,4 +1,4 @@
-frappe.query_reports["Resto Course Sales"] = {
+frappe.query_reports["Resto Item Group Sales"] = {
 	filters: [
 		{ fieldname: "from_date", label: __("From"), fieldtype: "Date", default: frappe.datetime.get_today(), reqd: 1 },
 		{ fieldname: "to_date", label: __("To"), fieldtype: "Date", default: frappe.datetime.get_today(), reqd: 1 },

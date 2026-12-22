@@ -45,9 +45,10 @@ export default {
 			outbox,
 			prints: [
 				{ key: "print-kot", label: "Print kitchen tickets when sending", hint: "For kitchens without a screen" },
-				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper" },
-			].map((row) => ({ ...row, on: !!read(row.key) })),
+				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper", usual: !!boot.print_receipt },
+			].map((row) => ({ ...row, on: !!read(row.key, row.usual) })),
 			links: [
+				{ href: "/desk/pos-profile", icon: "cash", label: "POS Profile", hint: "Users, payment modes, price list, Item Groups, taxes" },
 				{ href: "/desk/resto-menu-item", icon: "orders", label: "Menu and prices", hint: "Dishes, combos, online prices, kitchen station" },
 				{ href: "/desk/resto-add-on-group", icon: "plus", label: "Add-ons", hint: "Extras such as cheese, with price and stock" },
 				{ href: "/desk/bom", icon: "stock", label: "Recipes", hint: "BOM of each dish" },

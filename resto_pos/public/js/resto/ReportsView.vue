@@ -76,7 +76,7 @@ const GROUPS = {
 		bill_register: "All bills",
 		payment_modes: "Payment modes",
 	},
-	Menu: { dish_sales: "Dish sales", course_sales: "Course sales", addon_sales: "Add-on sales" },
+	Menu: { dish_sales: "Dish sales", item_group_sales: "Item group sales", addon_sales: "Add-on sales" },
 	"Staff and tables": { staff_sales: "Captain sales", staff_dish_sales: "Dishes by captain", table_sales: "Table sales", kitchen_speed: "Kitchen speed" },
 	Guests: { customers: "Guest list", repeat_customers: "Repeat guests", customer_days: "Guests by day" },
 	Control: { shift_cash: "Shift cash", cancelled: "Cancelled and rejected dishes", discounts_refunds: "Discounts and refunds" },

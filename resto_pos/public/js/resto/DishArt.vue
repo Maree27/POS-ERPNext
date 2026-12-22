@@ -1,12 +1,12 @@
 <template>
 	<div class="art" :style="{ '--tint': color }">
-		<img v-if="image" :src="image" alt="" loading="lazy" />
+		<img v-if="image && !boot.hide_images" :src="image" alt="" loading="lazy" />
 		<svg v-else viewBox="0 0 80 60" aria-hidden="true" v-html="drawing"></svg>
 	</div>
 </template>
 
 <script>
-// Drawn stand-ins for dishes without a photo, picked by words in the dish or course name.
+// Drawn stand-ins for dishes without a photo, picked by words in the dish or group name.
 const ART = {
 	burger: '<path d="M18 27c0-10 10-16 22-16s22 6 22 16z" fill="#E8A33D"/><g fill="#FFF1CF"><ellipse cx="32" cy="18" rx="2" ry="1.200"/><ellipse cx="42" cy="16" rx="2" ry="1.200"/><ellipse cx="50" cy="21" rx="2" ry="1.200"/></g><path d="M15 29q4 5 8.300 0t8.300 0 8.300 0 8.300 0 8.300 0 8.500 0v3H15z" fill="#69A84F"/><path d="M18 33h44l-7 6-6-4z" fill="#FFCB45"/><rect x="16" y="35" width="48" height="8" rx="4" fill="#7A4028"/><path d="M18 44h44v2a7 7 0 0 1-7 7H25a7 7 0 0 1-7-7z" fill="#E8A33D"/>',
 	pizza: '<path d="M40 55L16 17q24-13 48 0z" fill="#FFD36A"/><path d="M16 17q24-13 48 0l-2.500 5q-21.500-11-43 0z" fill="#C97B32"/><g fill="#C8402F"><circle cx="33" cy="26" r="4"/><circle cx="47" cy="27" r="4"/><circle cx="40" cy="39" r="4"/></g><g fill="#4E8C45"><ellipse cx="40" cy="21" rx="3" ry="1.500"/><ellipse cx="37" cy="33" rx="2.500" ry="1.300"/></g>',
@@ -33,12 +33,15 @@ const WORDS = [
 	["drink", /drink|juice|lemonade|shake|soda|cola|water|mojito|beverage/i],
 ];
 
+import { boot } from "./store";
+
 export default {
-	props: { name: String, course: String, image: String, color: String },
+	data: () => ({ boot }),
+	props: { name: String, group: String, image: String, color: String },
 	computed: {
 		drawing() {
 			const pick = (text) => WORDS.find(([, words]) => words.test(text || ""))?.[0];
-			return ART[pick(this.name) || pick(this.course) || "plate"];
+			return ART[pick(this.name) || pick(this.group) || "plate"];
 		},
 	},
 };

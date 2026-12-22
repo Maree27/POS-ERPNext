@@ -17,6 +17,8 @@ class RestoSettings(Document):
 
 	def validate_profile(self):
 		profile = frappe.get_doc("POS Profile", self.pos_profile)
+		if profile.disabled:
+			frappe.throw(_("POS Profile {0} is disabled.").format(profile.name))
 		missing = [
 			_(label)
 			for field, label in (("customer", "Customer"), ("warehouse", "Warehouse"))
