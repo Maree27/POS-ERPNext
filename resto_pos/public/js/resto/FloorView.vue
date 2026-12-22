@@ -8,10 +8,12 @@
 				</button>
 			</div>
 			<div class="spacer"></div>
+			<button v-if="$can('move_order')" class="btn" :class="{ primary: arranging }" :aria-pressed="arranging" @click="arranging = !arranging"><Icon name="split" />{{ arranging ? "Done" : "Join or split" }}</button>
 			<button v-if="$can('take_order')" class="btn" @click="startCounter('Take Away')"><Icon name="bag" />Take away</button>
 			<button v-if="$can('take_order')" class="btn" @click="startCounter('Online')"><Icon name="globe" />Online</button>
 		</header>
 
+		<p v-if="arranging" class="strip info">Tap the table you want to split, join to another, or pull apart.</p>
 		<ul class="legend" aria-label="Table colours">
 			<li v-for="row in legend" :key="row.tone"><i :class="row.tone"></i>{{ row.label }} <b>{{ row.count }}</b></li>
 			<li class="legend-toggle">
@@ -35,9 +37,9 @@
 					:class="{ long: table.width > table.height * 1.3 }"
 					:style="layout === 'plan' ? spot(table) : null"
 					:aria-label="describe(table)"
-					@click="tap(table)"
+					@click="tap(table, $event)"
 				>
-					<TableShape :shape="table.shape" :seats="table.seats" :width="table.width" :height="table.height" :tone="table.tone" :taken="table.guests" :joined="!!table.joined_to">
+					<TableShape :shape="table.shape" :seats="table.seats" :width="table.width" :height="table.height" :tone="table.tone" :taken="table.guests" :joined="!!table.joined_to" :name="table.name" :sections="table.sections">
 						<strong>{{ table.name }}</strong>
 						<template v-if="table.main.orders.length">
 							<span class="tbl-meta">{{ table.guests }}/{{ table.seats }}<template v-if="table.main.orders.length > 1"> · {{ table.main.orders.length }} parties</template></span>
@@ -49,6 +51,7 @@
 						<span v-else-if="table.reservation" class="tbl-meta">{{ time(table.reservation.from_time) }} · {{ table.reservation.guests }}</span>
 						<span v-else class="tbl-meta">{{ table.seats }} seats</span>
 					</TableShape>
+					<span v-if="table.alert" class="table-alert" aria-label="Rejected by the kitchen">!</span>
 				</button>
 			</div>
 		</div>
@@ -56,13 +59,16 @@
 		<TableSheet v-if="picked" :table="picked" :tables="tables" @close="pickedName = null" @changed="load" />
 		<Sheet v-if="counter" :title="counter.order_type === 'Online' ? 'New online order' : 'New take away order'" @close="counter = null">
 			<GuestForm v-model="counter" />
-			<template #actions><button class="btn primary wide" :disabled="counter.order_type === 'Online' && !counter.channel" @click="openCounter">Choose dishes</button></template>
+			<p v-if="tried && missing(counter)" class="bad" role="alert">{{ missing(counter) }}</p>
+			<template #actions><button class="btn primary wide" @click="openCounter">Choose dishes</button></template>
 		</Sheet>
 	</div>
 </template>
 
 <script>
-import { ageing, boot, call, go, heat, onChange, read, state, toast, uid, write } from "./store";
+import { ageing, answeredAt, boot, call, clock, go, heat, onChange, read, state, toast, uid, write } from "./store";
+import { localOrders, onSent } from "./offline";
+import { missing } from "./rules";
 import GuestForm from "./GuestForm.vue";
 import TableShape from "./TableShape.vue";
 import TableSheet from "./TableSheet.vue";
@@ -71,6 +77,7 @@ const LABELS = { free: "Free", reserved: "Reserved", seated: "Seated", cooking: 
 
 export default {
 	components: { GuestForm, TableShape, TableSheet },
+	props: { id: String },
 	data() {
 		return {
 			raw: [],
@@ -79,15 +86,19 @@ export default {
 			floors: boot.floors,
 			floor: read("floor") && boot.floors.includes(read("floor")) ? read("floor") : boot.floors[0],
 			layout: read("floor-layout") || (window.innerWidth < 720 ? "grid" : "plan"),
-			pickedName: null,
+			pickedName: this.id || null,
 			counter: null,
+			tried: false,
+			arranging: false,
 			scale: 1,
 		};
 	},
 	computed: {
 		tables() {
-			const byName = Object.fromEntries(this.raw.map((row) => [row.name, row]));
-			return this.raw.map((row) => {
+			const waiting = this.waiting;
+			const rows = this.raw.map((row) => ({ ...row, orders: [...row.orders, ...waiting.filter((order) => order.table_no === row.name)] }));
+			const byName = Object.fromEntries(rows.map((row) => [row.name, row]));
+			return rows.map((row) => {
 				const main = byName[row.joined_to] || row;
 				const waits = main.orders.filter((order) => order.waiting_seconds !== null);
 				const wait = waits.length ? ageing(Math.max(...waits.map((order) => order.waiting_seconds)), this.loadedAt) : null;
@@ -99,8 +110,14 @@ export default {
 					guests: row.joined_to ? 0 : main.orders.reduce((sum, order) => sum + order.guests, 0),
 					total: main.orders.reduce((sum, order) => sum + order.total, 0),
 					tone: this.tone(main),
+					alert: main.orders.some((order) => order.alert),
+					sections: row.joined_to ? [] : this.sections(row),
 				};
 			});
+		},
+		/** Orders taken here that the server does not know yet. */
+		waiting() {
+			return localOrders().map((order) => ({ ...order, total: order.totals.total, waiting_seconds: order.status === "In Kitchen" ? 0 : null }));
 		},
 		visible() {
 			return this.tables.filter((row) => row.floor === this.floor);
@@ -124,6 +141,7 @@ export default {
 	},
 	created() {
 		this.load();
+		this.stopSent = onSent(this.load);
 		this.stop = onChange(["floor", "order", "payment", "kitchen", "reservation"], this.load);
 		// A reservation starts holding its table by the clock, without any change on the server.
 		this.timer = setInterval(this.load, 60000);
@@ -134,6 +152,7 @@ export default {
 	},
 	beforeUnmount() {
 		this.stop();
+		this.stopSent();
 		clearInterval(this.timer);
 		this.observer.disconnect();
 	},
@@ -143,7 +162,9 @@ export default {
 			try {
 				const result = await call("floor.get_floor");
 				this.raw = result.tables.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-				this.loadedAt = Date.now();
+				this.loadedAt = answeredAt(result);
+				const start = this.raw.find((row) => row.name === this.id);
+				if (start && !this.loaded) this.floor = start.floor;
 				this.loaded = true;
 				this.$nextTick(this.fit);
 			} catch (error) {
@@ -163,6 +184,19 @@ export default {
 				top: (table.pos_y - 16) * this.scale + "px",
 				width: (table.width + 32) * this.scale + "px",
 			};
+		},
+		missing,
+		/** Each party of a divided table, with the free places. */
+		sections(table) {
+			const count = Math.max(table.split_into || 0, table.orders.length > 1 ? table.orders.length : 0);
+			if (count < 2) return [];
+			const letters = table.orders.map((order) => order.party);
+			for (let code = 65; letters.length < count; code++) if (!letters.includes(String.fromCharCode(code))) letters.push(String.fromCharCode(code));
+			return letters.sort().map((party) => {
+				const order = table.orders.find((row) => row.party === party);
+				const wait = order && order.waiting_seconds !== null ? ageing(order.waiting_seconds, this.loadedAt) : null;
+				return { party, order: order?.name, tone: order ? this.tone({ orders: [order] }) : "free", timer: wait === null ? "" : clock(wait), heat: wait === null ? "" : heat(wait) };
+			});
 		},
 		tone(table) {
 			if (table.orders.length) {
@@ -194,15 +228,25 @@ export default {
 			write("floor-layout", layout);
 			this.$nextTick(this.fit);
 		},
-		tap(table) {
+		tap(table, event) {
 			const main = table.main;
-			if (main.orders.length === 1 && !main.needs_cleaning) go("order", main.orders[0].name);
+			if (this.arranging) return (this.pickedName = main.name);
+			if (table.sections.length && event.detail) {
+				// Each half of a divided table opens its own order.
+				const box = event.currentTarget.getBoundingClientRect();
+				const at = Math.min(table.sections.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * table.sections.length)));
+				if (table.sections[at].order) return go("order", table.sections[at].order);
+			}
+			if (main.orders.length === 1 && !main.needs_cleaning && !table.sections.length) go("order", main.orders[0].name);
 			else this.pickedName = main.name;
 		},
 		startCounter(order_type) {
-			this.counter = { order_type, channel: order_type === "Online" && boot.channels.length === 1 ? boot.channels[0] : "", customer_name: "", phone: "", address: "", channel_ref: "" };
+			this.counter = { order_type, channel: order_type === "Online" && boot.channels.length === 1 ? boot.channels[0] : "", customer_name: "", phone: "", address: "", channel_ref: "", delivery_mode: order_type === "Online" ? "Delivery" : "Pickup", delivery_charge: order_type === "Online" ? boot.delivery_charge : 0, rider: "", promised_at: "", notes: "" };
+			this.tried = false;
 		},
 		openCounter() {
+			this.tried = true;
+			if (missing(this.counter)) return;
 			state.draft = { ...this.counter, guests: 1, client_id: uid() };
 			go("order", "new");
 		},

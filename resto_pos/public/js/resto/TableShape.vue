@@ -6,13 +6,25 @@
 			</g>
 			<ellipse v-if="shape === 'Round'" class="top" :cx="width / 2" :cy="height / 2" :rx="width / 2" :ry="height / 2" />
 			<rect v-else class="top" x="0" y="0" :width="width" :height="height" rx="18" />
+			<template v-if="sections.length">
+				<clipPath :id="clip"><ellipse v-if="shape === 'Round'" :cx="width / 2" :cy="height / 2" :rx="width / 2" :ry="height / 2" /><rect v-else x="0" y="0" :width="width" :height="height" rx="18" /></clipPath>
+				<g :clip-path="`url(#${clip})`">
+					<rect v-for="(part, index) in sections" :key="part.party" class="half" :class="part.tone" :x="(index * width) / sections.length" y="0" :width="width / sections.length" :height="height" />
+				</g>
+				<line v-for="n in sections.length - 1" :key="n" class="cut" :x1="(n * width) / sections.length" y1="-9" :x2="(n * width) / sections.length" :y2="height + 9" />
+			</template>
 		</svg>
-		<div class="tbl-text"><slot /></div>
+		<div v-if="sections.length" class="tbl-halves">
+			<b class="tbl-name">{{ name }}</b>
+			<span v-for="part in sections" :key="part.party" :class="part.tone"><strong>{{ part.party }}</strong><small v-if="part.timer" class="timer" :class="part.heat">{{ part.timer }}</small></span>
+		</div>
+		<div v-else class="tbl-text"><slot /></div>
 	</div>
 </template>
 
 <script>
 const PAD = 16;
+let count = 0;
 
 export default {
 	props: {
@@ -23,8 +35,11 @@ export default {
 		tone: { type: String, default: "free" },
 		taken: { type: Number, default: 0 },
 		joined: Boolean,
+		name: { type: String, default: "" },
+		/** Parties at a divided table: [{party, tone, timer, heat}]. Empty for a whole table. */
+		sections: { type: Array, default: () => [] },
 	},
-	data: () => ({ PAD }),
+	data: () => ({ PAD, clip: `table-${++count}` }),
 	computed: {
 		chairs() {
 			const { width: w, height: h } = this;

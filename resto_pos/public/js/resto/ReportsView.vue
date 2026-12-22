@@ -7,7 +7,7 @@
 			</div>
 			<div class="day"><label><span class="sr">From</span><input v-model="from" type="date" @change="custom" /></label><span>to</span><label><span class="sr">To</span><input v-model="to" type="date" @change="custom" /></label></div>
 			<div class="spacer"></div>
-			<label class="picker"><span class="sr">Report</span><select v-model="name" @change="load"><option v-for="(label, key) in NAMES" :key="key" :value="key">{{ label }}</option></select></label>
+			<label class="picker"><span class="sr">Report</span><select v-model="name" @change="load"><option value="overview">Overview</option><optgroup v-for="(rows, group) in GROUPS" :key="group" :label="group"><option v-for="(label, key) in rows" :key="key" :value="key">{{ label }}</option></optgroup></select></label>
 		</header>
 
 		<div v-if="!data" class="skeleton-grid"><i v-for="n in 6" :key="n"></i></div>
@@ -44,13 +44,13 @@
 		</template>
 
 		<template v-else>
-			<div class="report-actions"><h2>{{ NAMES[name] }}</h2><div class="spacer"></div><button class="btn" :disabled="!data.rows.length" @click="csv">Download CSV</button><button class="btn" @click="print"><Icon name="print" />Print</button></div>
+			<div class="report-actions"><h2>{{ NAMES[name] }}<small class="print-only">{{ boot.restaurant_name }}, {{ from }}{{ from === to ? "" : ` to ${to}` }}</small></h2><div class="spacer"></div><button class="btn" :disabled="!data.rows.length" @click="csv">Download CSV</button><button class="btn" @click="print"><Icon name="print" />Print</button></div>
 			<div v-if="!data.rows.length" class="empty"><h2>Nothing in this period</h2><p>Choose other dates.</p></div>
 			<div v-else class="table-wrap">
-				<table class="data">
+				<table class="data" :class="name">
 					<thead><tr><th v-for="col in data.columns" :key="col.fieldname" :class="{ r: isNumber(col) }">{{ col.label }}</th></tr></thead>
-					<tbody><tr v-for="(row, index) in data.rows" :key="index"><td v-for="col in data.columns" :key="col.fieldname" :class="{ r: isNumber(col) }">{{ show(col, row[col.fieldname]) }}</td></tr></tbody>
-					<tfoot v-if="data.rows.length > 1"><tr><td v-for="(col, index) in data.columns" :key="col.fieldname" :class="{ r: isNumber(col) }">{{ index ? (sums(col) ? show(col, total(col)) : "") : "Total" }}</td></tr></tfoot>
+					<tbody><tr v-for="(row, index) in data.rows" :key="index" :class="{ first: row.section && row.section !== data.rows[index - 1]?.section }"><td v-for="col in data.columns" :key="col.fieldname" :class="{ r: isNumber(col) }">{{ show(col, row[col.fieldname]) }}</td></tr></tbody>
+					<tfoot v-if="data.rows.length > 1 && data.columns.some(sums)"><tr><td v-for="(col, index) in data.columns" :key="col.fieldname" :class="{ r: isNumber(col) }">{{ index ? (sums(col) ? show(col, total(col)) : "") : "Total" }}</td></tr></tfoot>
 				</table>
 			</div>
 		</template>
@@ -63,26 +63,35 @@
 </template>
 
 <script>
-import { attempt, boot, call, isoDate, money, qty, toast } from "./store";
+import { attempt, boot, call, isoDate, money, qty, toast, tradingDay } from "./store";
 
-const NAMES = {
-	overview: "Overview",
-	daily_sales: "Daily sales",
-	dish_sales: "Dish sales",
-	addon_sales: "Add-on sales",
-	payment_modes: "Payment modes",
-	staff_sales: "Captain sales",
-	kitchen_speed: "Kitchen speed",
-	shift_cash: "Shift cash",
-	ingredient_consumption: "Ingredient consumption",
+const GROUPS = {
+	"Day and sales": {
+		day_close: "Day closing",
+		daily_sales: "Daily sales",
+		monthly_sales: "Monthly sales",
+		hourly_sales: "Sales by hour",
+		service_sales: "Dine in, take away and online",
+		average_bill: "Average bill",
+		bill_register: "All bills",
+		payment_modes: "Payment modes",
+	},
+	Menu: { dish_sales: "Dish sales", course_sales: "Course sales", addon_sales: "Add-on sales" },
+	"Staff and tables": { staff_sales: "Captain sales", staff_dish_sales: "Dishes by captain", table_sales: "Table sales", kitchen_speed: "Kitchen speed" },
+	Guests: { customers: "Guest list", repeat_customers: "Repeat guests", customer_days: "Guests by day" },
+	Control: { shift_cash: "Shift cash", cancelled: "Cancelled and rejected dishes", discounts_refunds: "Discounts and refunds" },
+	"Cost and profit": { daily_profit: "Daily profit", ingredient_consumption: "Ingredient consumption" },
 };
+const NAMES = Object.assign({ overview: "Overview" }, ...Object.values(GROUPS));
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-const daysAgo = (days) => isoDate(new Date(Date.now() - days * 86400000));
+const daysAgo = tradingDay;
 
 export default {
 	data() {
 		return {
 			NAMES,
+			GROUPS,
+			boot,
 			name: "overview",
 			ranges: [
 				{ label: "Today", from: () => daysAgo(0), to: () => daysAgo(0) },

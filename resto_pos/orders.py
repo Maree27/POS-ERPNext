@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt, now_datetime
+from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
 
 from resto_pos import choices, stock
 from resto_pos.recipes import stock_line
@@ -14,8 +14,12 @@ COOKING = ("Sent", "Preparing")
 MAX_QTY = 999
 
 
-def new_order(details):
-	"""Build an unsaved order from what the screen sent."""
+def new_order(details, offline=None):
+	"""Build an unsaved order from what the screen sent.
+
+	`offline` is {at, ref} when a device took the order without a connection.
+	"""
+	moment = offline.at if offline else now_datetime()
 	order_type = details.get("order_type")
 	if order_type not in ORDER_TYPES:
 		frappe.throw(_("Choose Dine In, Take Away or Online."))
@@ -25,8 +29,9 @@ def new_order(details):
 			"order_type": order_type,
 			"guests": max(1, cint(details.get("guests"))),
 			"captain": frappe.session.user,
-			"business_date": business_date(),
-			"opened_at": now_datetime(),
+			"business_date": business_date(moment),
+			"opened_at": moment,
+			"offline_ref": offline.ref if offline else None,
 			"client_id": details.get("client_id") or None,
 		}
 	)
@@ -37,20 +42,52 @@ def new_order(details):
 	if order_type == "Dine In":
 		if not details.get("table_no"):
 			frappe.throw(_("Choose a table first."))
-		take_seat(order, details["table_no"], share=cint(details.get("share")))
+		take_seat(
+			order,
+			details["table_no"],
+			share=cint(details.get("share")) or bool(offline),
+			party=cstr(details.get("party")),
+			offline=bool(offline),
+		)
 	if order_type == "Online" and not order.channel:
 		frappe.throw(_("Choose the online channel."))
+	if order_type != "Dine In" and not offline:
+		check_guest(order)
 	return order
 
 
+def check_guest(order):
+	"""Take away and online orders need someone to hand the food to."""
+	if order.delivery_mode == "Delivery" and not order.address:
+		frappe.throw(_("Enter the delivery address."))
+	# An online channel often sends only its own order number.
+	if cint(settings().require_guest_details) and not (order.customer_name and order.phone):
+		if not (order.order_type == "Online" and order.channel_ref):
+			frappe.throw(_("Enter the guest's name and phone number."))
+
+
 def set_customer(order, details):
-	for field in ("customer_name", "phone", "address", "channel_ref", "notes"):
+	for field in ("customer_name", "phone", "address", "channel_ref", "rider", "notes"):
 		if field in details:
 			order.set(field, cstr(details[field]).strip()[:500] or None)
 	if "channel" in details:
 		order.channel = details["channel"] or None
 	if "customer" in details:
 		order.customer = details["customer"] or None
+	if "promised_at" in details:
+		order.promised_at = get_datetime(details["promised_at"]) if details["promised_at"] else None
+	if order.order_type == "Dine In":
+		return
+	if details.get("delivery_mode") in ("Pickup", "Delivery"):
+		order.delivery_mode = details["delivery_mode"]
+	if "delivery_charge" in details or "delivery_mode" in details:
+		charge = details.get("delivery_charge", order.delivery_charge)
+		charge = money(max(0, flt(charge))) if order.delivery_mode == "Delivery" else 0
+		if charge != flt(order.delivery_charge):
+			if any(flt(row.billed_qty) for row in order.items):
+				frappe.throw(_("The delivery charge cannot change after a payment."))
+			drop_unpaid_bills(order)
+			order.delivery_charge = charge
 
 
 def open_parties(table_no, exclude=None):
@@ -61,29 +98,36 @@ def open_parties(table_no, exclude=None):
 	)
 
 
-def take_seat(order, table_no, share=False):
+def take_seat(order, table_no, share=False, party=None, offline=False):
 	"""Put an order on a table. A second order on the same table is a split table."""
 	table = frappe.db.get_value(
 		"Resto Table",
 		table_no,
-		["name", "needs_cleaning", "disabled", "joined_to"],
+		["name", "needs_cleaning", "disabled", "joined_to", "split_into"],
 		as_dict=True,
 		for_update=True,
 	)
 	if not table or table.disabled:
 		frappe.throw(_("Table {0} is not in use.").format(table_no))
 	if table.joined_to:
-		return take_seat(order, table.joined_to, share)
-	if table.needs_cleaning:
+		return take_seat(order, table.joined_to, share, party, offline)
+	if table.needs_cleaning and offline:
+		# The guests already sat there, so somebody cleaned it.
+		frappe.db.set_value("Resto Table", table.name, "needs_cleaning", 0)
+	elif table.needs_cleaning:
 		frappe.throw(_("Table {0} needs cleaning first.").format(table.name))
 	taken = open_parties(table.name, exclude=order.name)
-	if taken and not share:
+	if taken and not share and len(taken) >= cint(table.split_into):
 		frappe.throw(
 			_("Table {0} is already taken. Split the table to seat another party.").format(table.name),
 			title=_("Table Taken"),
 		)
 	order.table_no = table.name
-	order.party = next(letter for letter in party_letters() if letter not in taken) if taken else "A"
+	split_letters = [letter for letter, _i in zip(party_letters(), range(cint(table.split_into)), strict=False)]
+	if party in split_letters and party not in taken:
+		order.party = party
+	else:
+		order.party = next(letter for letter in party_letters() if letter not in taken)
 
 
 def party_letters():
@@ -116,8 +160,11 @@ def load_dishes(codes):
 	return menu
 
 
-def add_lines(order, lines):
-	"""Append dishes. A line the server already has is skipped, so a retry never doubles an order."""
+def add_lines(order, lines, offline=False):
+	"""Append dishes. A line the server already has is skipped, so a retry never doubles an order.
+
+	Dishes sold offline are already cooked, so they are not refused as sold out.
+	"""
 	known = {row.client_id for row in order.items if row.client_id}
 	lines = [line for line in lines if not (line.get("client_id") and line["client_id"] in known)]
 	menu = load_dishes({line.get("item") for line in lines})
@@ -127,7 +174,8 @@ def add_lines(order, lines):
 		dish = menu.get(line.get("item"))
 		if not dish:
 			frappe.throw(_("{0} is not on the menu.").format(line.get("item")))
-		check_available(dish)
+		if not offline:
+			check_available(dish)
 		qty = flt(line.get("qty"))
 		if qty != cint(qty) or not 1 <= qty <= MAX_QTY:
 			frappe.throw(_("Enter a whole quantity for {0}.").format(dish.menu_name))
@@ -158,7 +206,8 @@ def add_lines(order, lines):
 		parts = []
 		for choice, picks in choices.pick_parts(dish.menu_name, dish.slots, line.get("parts")):
 			inner = menu[choice.dish]
-			check_available(inner)
+			if not offline:
+				check_available(inner)
 			addons = choices.pick_addons(inner.menu_name, inner.groups, picks, online)
 			rate += flt(choice.extra_price) + choices.price_of(addons) * cint(choice.qty)
 			parts.append({**dish_values(inner, addons), "qty": qty * cint(choice.qty)})
@@ -194,18 +243,18 @@ def drop_unpaid_bills(order):
 		frappe.delete_doc("Resto Bill", name, ignore_permissions=True, force=True, delete_permanently=True)
 
 
-def send(order):
+def send(order, offline=None):
 	"""Send every held dish to its kitchen station. Returns the stock changes and new KOTs."""
 	held = [row for row in order.items if row.kitchen_status == "New" and not row.is_combo]
 	if not held:
 		return [], []
-	usage = stock.check([stock_line(row) for row in held])
+	usage = [] if offline else stock.check([stock_line(row) for row in held])
 	stations = {}
 	for row in held:
 		stations.setdefault(row.station, []).append(row)
 	tickets = []
 	for station, rows in stations.items():
-		ticket = make_ticket(order, station, rows)
+		ticket = make_ticket(order, station, rows, offline=offline)
 		for row in rows:
 			row.kot, row.kitchen_status = ticket.name, "Sent"
 		tickets.append(ticket)
@@ -214,8 +263,7 @@ def send(order):
 	return usage, tickets
 
 
-def make_ticket(order, station, rows, kot_type="New"):
-	now = now_datetime()
+def make_ticket(order, station, rows, kot_type="New", offline=None):
 	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	ticket = frappe.new_doc("Resto KOT")
 	ticket.update(
@@ -229,7 +277,10 @@ def make_ticket(order, station, rows, kot_type="New"):
 			"table_no": order.table_no,
 			"party": order.party,
 			"captain": order.captain,
-			"sent_at": now,
+			"customer_name": order.customer_name,
+			"promised_at": order.promised_at,
+			"sent_at": offline.at if offline else now_datetime(),
+			"offline": 1 if offline else 0,
 		}
 	)
 	for row in rows:
@@ -298,7 +349,7 @@ def complete(order, status="Completed"):
 
 def release_table(table_no, dirty):
 	frappe.db.sql(
-		"""update `tabResto Table` set needs_cleaning = %(dirty)s, joined_to = null
+		"""update `tabResto Table` set needs_cleaning = %(dirty)s, joined_to = null, split_into = 0
 		where name = %(table)s or joined_to = %(table)s""",
 		{"dirty": cint(dirty), "table": table_no},
 	)
@@ -313,6 +364,8 @@ def close_reservation(order):
 def save(order, kind="order"):
 	order.flags.ignore_permissions = True
 	refresh(order)
+	if order.status not in OPEN:
+		order.alert = None
 	if order.is_new():
 		order.insert(set_name=order.name)
 	else:
@@ -343,10 +396,14 @@ def free_qty(row):
 	return flt(row.qty) - flt(row.billed_qty)
 
 
-def carve(order, row, qty):
-	"""Return a row holding exactly `qty`, splitting the original when needed. A combo keeps its dishes."""
+def carve(order, row, qty, paid=False):
+	"""Return a row holding exactly `qty`, splitting the original when needed. A combo keeps its dishes.
+
+	Paid dishes stay as they are unless `paid` is set and the whole row is taken.
+	"""
 	qty = flt(qty)
-	if qty != cint(qty) or qty < 1 or qty > free_qty(row):
+	limit = flt(row.qty) if paid and qty == flt(row.qty) else free_qty(row)
+	if qty != cint(qty) or qty < 1 or qty > limit:
 		frappe.throw(_("Only {0} of {1} can be changed.").format(cint(free_qty(row)), row.item_name))
 	if qty == flt(row.qty):
 		return row
@@ -382,10 +439,12 @@ def split_row(order, row, qty, combo_key=None):
 	return order.append("items", {**values, "qty": qty, "combo_key": combo_key})
 
 
-def cancel_rows(order, picks, reason, keep_served=False):
+def cancel_rows(order, picks, reason, keep_served=False, include_paid=False, rejected_kot=None):
 	"""Take dishes off an order. Dishes already sent get a cancel ticket in the kitchen.
 
 	With `keep_served`, dishes of a combo that already reached the guest are left as they are.
+	`include_paid` also takes dishes that a payment covers. The bill itself is not touched.
+	`rejected_kot` is the ticket a kitchen turned down. That kitchen needs no cancel ticket.
 	"""
 	drop_unpaid_bills(order)
 	sent = {}
@@ -402,8 +461,9 @@ def cancel_rows(order, picks, reason, keep_served=False):
 		served = [line for line in choices.cooked_rows(order, row) if line.kitchen_status == "Served"]
 		if served and not keep_served:
 			frappe.throw(_("{0} is already served. Use a discount or a refund.").format(served[0].item_name))
-		part = carve(order, row, pick.get("qty") or row.qty)
+		part = carve(order, row, pick.get("qty") or row.qty, paid=include_paid)
 		part.cancel_reason = reason
+		part.rejected = int(bool(rejected_kot))
 		for line in choices.cooked_rows(order, part):
 			if line.kitchen_status in ("Served", "Cancelled"):
 				continue
@@ -411,10 +471,13 @@ def cancel_rows(order, picks, reason, keep_served=False):
 				# The cook has not started, so the ingredients are still there.
 				put_back.append(stock_line(line))
 			line.cancel_reason = reason
+			line.rejected = int(bool(rejected_kot))
 			sent.setdefault(line.station, []).append(line)
 	for station, parts in sent.items():
-		mark_ticket_items(order, parts)
-		make_ticket(order, station, parts, kot_type="Cancel")
+		mark_ticket_items(order, parts, reason if rejected_kot else None)
+		others = [part for part in parts if part.kot != rejected_kot]
+		if others:
+			make_ticket(order, station, others, kot_type="Cancel")
 		for part in parts:
 			part.kitchen_status = "Cancelled"
 	if put_back and settings().deduct_on == "Send to Kitchen":
@@ -431,20 +494,20 @@ def same_dish(line, row, combos):
 	)
 
 
-def mark_ticket_items(order, parts):
+def mark_ticket_items(order, parts, reject_reason=None):
 	"""Show the cancelled quantity on the original ticket too."""
 	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	for part in parts:
 		ticket = lock("Resto KOT", part.kot)
 		left = flt(part.qty)
-		for line in ticket.items:
+		for line in sorted(ticket.items, key=lambda line: (line.seat != part.seat, line.qty != part.qty, line.idx)):
 			if left <= 0:
 				break
 			if line.cancelled or not same_dish(line, part, combos):
 				continue
 			if flt(line.qty) <= left:
 				left -= flt(line.qty)
-				line.cancelled = 1
+				line.update({"cancelled": 1, "reject_reason": reject_reason})
 			else:
 				line.qty = flt(line.qty) - left
 				ticket.append(
@@ -458,6 +521,7 @@ def mark_ticket_items(order, parts):
 						"addons": line.addons,
 						"combo": line.combo,
 						"cancelled": 1,
+						"reject_reason": reject_reason,
 					},
 				)
 				left = 0
@@ -489,15 +553,16 @@ def copy_row(row):
 
 
 def cancel_order(order, reason):
-	if any(flt(row.billed_qty) for row in order.items):
-		frappe.throw(_("This order has payments. Refund the bill instead."))
+	if frappe.db.exists("Resto Bill", {"resto_order": order.name, "status": ["in", ("Paid", "Partly Paid")]}):
+		frappe.throw(_("This order has payments. Refund the bill first."))
 	cancel_rows(
 		order,
 		[{"row": row.name} for row in priced_rows(order) if row.kitchen_status != "Served"],
 		reason,
 		keep_served=True,
+		include_paid=True,
 	)
-	order.cancel_reason = reason
+	order.update({"cancel_reason": reason, "alert": None})
 	complete(order, "Cancelled")
 
 

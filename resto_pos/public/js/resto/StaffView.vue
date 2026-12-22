@@ -1,0 +1,81 @@
+<template>
+	<div class="page">
+		<header class="bar">
+			<button class="icon-btn" aria-label="Back to settings" @click="go('settings')"><Icon name="back" /></button>
+			<h1>Staff</h1>
+			<div class="spacer"></div>
+			<label class="search"><Icon name="search" /><span class="sr">Find a user</span><input v-model="search" type="search" placeholder="Find any ERPNext user" @input="later" /></label>
+			<button class="btn primary" @click="adding = { full_name: '', email: '', password: '', roles: [] }"><Icon name="plus" />Add staff</button>
+		</header>
+		<div v-if="!staff" class="skeleton-grid"><i v-for="n in 4" :key="n"></i></div>
+		<div v-else-if="!staff.length" class="empty"><h2>{{ search ? "No user matches" : "No staff yet" }}</h2><p>{{ search ? "Check the name or email." : "Add your first captain or cashier." }}</p></div>
+		<div v-else class="menu-list boxed">
+			<button v-for="row in staff" :key="row.name" @click="edit(row)">
+				<span class="grow"><b>{{ row.full_name }}</b><small>{{ row.name }}{{ row.enabled ? "" : ", account is switched off" }}</small></span>
+				<span class="pills"><span v-for="role in row.roles" :key="role" class="pill Open">{{ short(role) }}</span><span v-if="row.locked" class="pill">System Manager</span><span v-if="!row.roles.length && !row.locked" class="muted">No restaurant role</span></span>
+			</button>
+		</div>
+
+		<Sheet v-if="picked" :title="picked.full_name" :subtitle="picked.name" @close="picked = null">
+			<p v-if="picked.locked" class="hint">System Managers can do everything. Change this account in ERPNext.</p>
+			<RolePicker v-else v-model="roles" />
+			<template v-if="!picked.locked" #actions><button class="btn primary wide" :disabled="busy" @click="save">Save roles</button></template>
+		</Sheet>
+		<Sheet v-if="adding" title="Add staff" subtitle="They sign in with this email and password." @close="adding = null">
+			<div class="form">
+				<label>Name<input v-model="adding.full_name" autocomplete="off" /></label>
+				<label>Email<input v-model="adding.email" type="email" autocomplete="off" /></label>
+				<label>Password<input v-model="adding.password" type="password" autocomplete="new-password" /></label>
+			</div>
+			<RolePicker v-model="adding.roles" />
+			<template #actions><button class="btn primary wide" :disabled="busy || !adding.full_name.trim() || !adding.email || !adding.password || !adding.roles.length" @click="add">Add staff</button></template>
+		</Sheet>
+	</div>
+</template>
+
+<script>
+import { attempt, go } from "./store";
+import RolePicker from "./RolePicker.vue";
+
+export default {
+	components: { RolePicker },
+	data: () => ({ staff: null, search: "", picked: null, roles: [], adding: null, busy: false }),
+	created() {
+		this.load();
+	},
+	beforeUnmount() {
+		clearTimeout(this.timer);
+	},
+	methods: {
+		go,
+		short(role) {
+			return role.replace("Resto ", "");
+		},
+		later() {
+			clearTimeout(this.timer);
+			this.timer = setTimeout(this.load, 300);
+		},
+		async load() {
+			this.staff = (await attempt("staff.get_staff", { search: this.search })) || this.staff || [];
+		},
+		edit(row) {
+			this.picked = row;
+			this.roles = [...row.roles];
+		},
+		async run(method, args, success) {
+			this.busy = true;
+			const result = await attempt("staff." + method, args, success);
+			this.busy = false;
+			if (result === undefined) return;
+			this.picked = this.adding = null;
+			this.load();
+		},
+		save() {
+			this.run("set_roles", { user: this.picked.name, roles: this.roles }, "Roles saved. They count from the next time this person opens the POS.");
+		},
+		add() {
+			this.run("add_staff", this.adding, `${this.adding.full_name} can sign in now`);
+		},
+	},
+};
+</script>
