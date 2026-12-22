@@ -41,7 +41,7 @@
 					<span><span class="pill" :class="row.status.replace(' ', '')">{{ row.status }}</span> <span v-if="row.payment_status !== 'Unpaid' && row.status !== 'Completed'" class="pill Paid">{{ row.payment_status }}</span></span>
 					<b>{{ $money(row.total) }}</b>
 				</span>
-				<small class="muted">{{ $qty(row.dishes) }} dishes · {{ when === "open" ? `opened ${$clock(age(row))} ago` : row.opened_at }}<template v-if="row.cancel_reason"> · {{ row.cancel_reason }}</template></small>
+				<small class="muted">{{ $qty(row.dishes) }} {{ row.dishes == 1 ? "dish" : "dishes" }} · {{ when === "open" ? `opened ${$clock(age(row))} ago` : row.opened_at }}<template v-if="row.cancel_reason"> · {{ row.cancel_reason }}</template></small>
 			</button>
 		</div>
 		<button v-if="more" class="btn wide" @click="loadMore">Show more orders</button>

@@ -5,14 +5,22 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 ## What it does
 
 - **Tables:** round, square and rectangular tables on a floor plan you can edit, with guest count, live status and timed reservations.
-- **Orders:** dine in, take away and online. Dishes can be ordered per person. Orders can be split, merged or moved, and tables can be joined or shared by several parties.
+- **Orders:** dine in, take away and online. Dishes can be ordered per person. Orders can be split, merged or moved. Take away and online orders carry the guest's name, phone, address, delivery charge and ready time.
+- **Join and split tables:** push free or occupied tables together for one group, with one bill or separate bills. Divide one table into two to four sides, each with its own order and bill.
 - **Add-ons:** extras such as extra cheese, or a required choice such as spice level. Each one has its own price and can use stock.
-- **Combos:** meal deals at one price, with choices for the guest. Each dish goes to its own kitchen station and uses its own recipe.
-- **Kitchen (KOT):** one board per station with a running timer that turns green, yellow and red. Limits are set per station.
+- **Combos:** meal deals at one price, with choices for the guest. A burger can be turned into its meal with one tap. Each dish goes to its own kitchen station and uses its own recipe.
+- **Kitchen (KOT):** one board per station with a running timer that turns green, yellow and red. Limits are set per station. The kitchen accepts a ticket, or rejects dishes with a reason that the captain sees at once.
 - **Billing:** one bill, by person, by dish or evenly. Any bill can be paid partly in cash and partly by card.
 - **Recipe stock:** a dish with a BOM uses up its ingredients. A cheeseburger takes a bun, a patty and cheese out of stock.
-- **Cash:** shifts with opening cash, cash in and out, closing count and supervisor approval.
-- **Reports:** daily sales, dish sales, add-on sales, payment modes, staff sales, kitchen speed, shift cash and ingredient consumption.
+- **Shifts:** opening cash, cash in and out, a note and coin count at closing, a printed shift report and supervisor approval.
+- **Previous orders:** search every closed order by date, number, table, guest or phone, print it again or order the same again.
+- **Staff and permissions:** add people, give them roles, and tick what each role may do.
+- **Offline:** the page opens and takes orders and payments without a connection, and sends them when it is back.
+- **Reports:** 23 reports on the POS page, each with dates, print and CSV:
+  - Sales: day closing, daily, monthly, by hour, average bill, service type, payment modes, bill register, table.
+  - Menu: dish, course, add-on.
+  - Staff and guests: staff sales, dishes per staff member, customers, repeat customers, customers per day.
+  - Control: cancelled dishes, discounts and refunds, shift cash, kitchen speed, ingredient consumption, daily profit.
 
 ## Install
 
@@ -78,19 +86,30 @@ Add-ons of a dish can also be chosen inside a combo. Staff switch dishes, combos
 
 ## Roles
 
+These are the standard permissions. A manager can change them under Settings, Permissions, and gives people their role under Settings, Staff.
+
 | | Captain | Cashier | Cash Supervisor | Manager | Kitchen |
 |---|---|---|---|---|---|
 | Take orders, reserve tables | ✓ | ✓ | ✓ | ✓ | |
-| Move, split between tables, merge | ✓ | | ✓ | ✓ | |
+| Move, join and split tables, merge orders | ✓ | | ✓ | ✓ | |
 | Split a bill | ✓ | ✓ | ✓ | ✓ | |
 | Take payment, run a shift | | ✓ | ✓ | ✓ | |
+| Look up all previous orders | | ✓ | ✓ | ✓ | |
 | Discount | | up to the limit | ✓ | ✓ | |
 | Refund, approve shifts, reports | | | ✓ | ✓ | |
-| Cook tickets | | | | ✓ | ✓ |
+| Accept, reject and cook tickets | | | | ✓ | ✓ |
 | Cancel dishes already sent to the kitchen | | | | ✓ | |
-| Floor plan, settings, stock changes | | | | ✓ | |
+| Floor plan, staff, settings, stock changes | | | | ✓ | |
 
-The server checks every action. Hiding a button is only for convenience. System Managers can do everything.
+A captain sees orders closed in the last 24 hours. The server checks every action. Hiding a button is only for convenience. System Managers can do everything.
+
+## Working offline
+
+Each device must open `/resto` once with a connection, after signing in. The site must use **https**, because browsers only allow offline pages on secure addresses.
+
+Without a connection a device can take new orders, add dishes, take payment for a whole bill in cash and card, and mark food as handed over. Everything waits on that device and is sent when the connection is back. Sending twice never doubles an order or a payment. If the server refuses something, for example because another device already took the payment, it stays on the device under "Fix now".
+
+These need a connection: splitting a bill, discounts, refunds, joining or splitting tables, opening or closing a shift, and the kitchen screen. Devices do not see each other's offline orders, so print the kitchen ticket or tell the kitchen. Do not clear the browser data while something is waiting.
 
 ## How sales reach ERPNext
 
@@ -109,7 +128,9 @@ Ingredients are counted as used when the order goes to the kitchen (or when paid
 - Online orders are entered by staff. There is no link to delivery apps.
 - A combo is moved, cancelled and paid as a whole. A kitchen note on a combo goes to every station that cooks part of it.
 - A combo has one tax treatment, that of the POS Profile, for all its dishes.
-- The POS needs a connection to the server. It does not work offline.
+- Some actions need a connection. See "Working offline".
+- The daily profit report takes food cost from recipes and adds the expenses entered in Resto Settings. It is an estimate, not the ERPNext Profit and Loss Statement.
+- There are no separate menus per room, no staff checklists and no translations yet.
 
 ## Tests
 
