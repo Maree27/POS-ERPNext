@@ -28,6 +28,7 @@ def bill_view(bill):
 				"qty": row.qty,
 				"rate": row.rate,
 				"amount": row.amount,
+				"details": (row.details or "").splitlines(),
 			}
 			for row in bill.items
 		],

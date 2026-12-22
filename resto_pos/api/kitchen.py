@@ -38,7 +38,7 @@ def get_board(station=None):
 		for row in frappe.get_all(
 			"Resto KOT Item",
 			filters={"parent": ["in", list(by_name)]},
-			fields=["name", "parent", "item_name", "qty", "seat", "notes", "done", "cancelled"],
+			fields=["name", "parent", "item_name", "qty", "seat", "notes", "addons", "combo", "done", "cancelled"],
 			order_by="idx asc",
 		):
 			by_name[row.pop("parent")]["items"].append(row)

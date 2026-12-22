@@ -3,7 +3,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
 from resto_pos import invoicing, stock
-from resto_pos.api import billing, floor, kitchen, orders, reservations, shifts
+from resto_pos.api import billing, boot, floor, kitchen, orders, reservations, shifts
 from resto_pos.api import stock as stock_api
 from resto_pos.reporting import REPORTS, run
 from resto_pos.utils import settings
@@ -358,6 +358,192 @@ class TestRestaurant(IntegrationTestCase):
 				status = kitchen.mark_line(ticket.name, line.name)["status"]
 		self.assertEqual(status, "Ready")
 		self.assertEqual(orders.get_order(order["name"])["status"], "Ready")
+
+	def addon(self, group, name, count=1):
+		return {
+			"addon": frappe.db.get_value("Resto Add-on", {"parent": group, "addon_name": name}, "name"),
+			"count": count,
+		}
+
+	def choice(self, combo, dish, *addons):
+		return {
+			"choice": frappe.db.get_value("Resto Combo Item", {"parent": combo, "dish": dish}, "name"),
+			"addons": list(addons),
+		}
+
+	def meal(self, *burger_addons, side="French Fries", drink="Mint Lemonade", **line):
+		name = "Cheese Burger Meal"
+		parts = [self.choice(name, "Cheese Burger", *burger_addons), self.choice(name, side), self.choice(name, drink)]
+		return {"item": name, "qty": 1, **line, "parts": parts}
+
+	def on_hand(self, *items):
+		left = stock.on_hand(list(items))
+		return [flt(left[item], 4) for item in items]
+
+	def test_addons_change_price_stock_kitchen_and_invoice(self):
+		self.open_shift()
+		cheese, patty = self.on_hand("Cheese Slice", "Beef Patty")
+		extras = [self.addon("Burger Extras", "Extra Cheese", 2), self.addon("Burger Extras", "Extra Beef Patty")]
+		order = self.order([{"item": "Cheese Burger", "qty": 2, "addons": extras}, {"item": "Cheese Burger", "qty": 1}])
+		self.assertEqual([row["rate"] for row in order["items"]], [750 + 160 + 280, 750])
+		self.assertEqual(order["items"][0]["details"], ["2× Extra Cheese, Extra Beef Patty"])
+		self.assertEqual(order["tickets"][0]["items"][0]["addons"], "2× Extra Cheese, Extra Beef Patty")
+		self.assertEqual(self.on_hand("Cheese Slice", "Beef Patty"), [cheese - 7, patty - 5])
+
+		# Taking one off gives its add-ons back, and strikes the right line on the ticket.
+		orders.cancel_items(order["name"], [{"row": order["items"][0]["name"], "qty": 1}], "Changed mind")
+		self.assertEqual(self.on_hand("Cheese Slice", "Beef Patty"), [cheese - 4, patty - 3])
+		lines = frappe.get_all(
+			"Resto KOT Item", {"parent": order["tickets"][0]["name"], "cancelled": 1}, ["qty", "addons"]
+		)
+		self.assertEqual([(line.qty, line.addons) for line in lines], [(1, "2× Extra Cheese, Extra Beef Patty")])
+
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.assertEqual(bill["total"], 1190 + 750)
+		before = {row.addon: row.qty for row in run("addon_sales", self.today())[1]}
+		self.pay(order["name"], bill["name"], ("Cash", 1940))
+		invoicing.book(bill["name"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", {"resto_bill": bill["name"]}, "grand_total"), 1940)
+		after = {row.addon: row.qty for row in run("addon_sales", self.today())[1]}
+		self.assertEqual(after["Extra Cheese"] - before.get("Extra Cheese", 0), 2)
+
+	def today(self):
+		day = str(now_datetime().date())
+		return {"from_date": day, "to_date": day}
+
+	def test_addon_rules(self):
+		mild, hot = self.addon("Spice Level", "Mild"), self.addon("Spice Level", "Hot")
+		cheese = self.addon("Burger Extras", "Extra Cheese")
+		for addons in ([], [mild, hot], [mild, cheese], [{**mild, "count": -1}]):
+			with self.assertRaises(frappe.ValidationError):
+				self.order([{"item": "Tikka Rice Bowl", "qty": 1, "addons": addons}])
+		self.assertEqual(self.order([{"item": "Tikka Rice Bowl", "qty": 1, "addons": [hot]}])["totals"]["total"], 720)
+		other = self.make_table()
+		self.addCleanup(frappe.db.set_value, "Resto Add-on", cheese["addon"], "available", 1)
+		self.as_user("kitchen")
+		boot.set_addon_available(cheese["addon"], 0)
+		self.as_user("captain")
+		with self.assertRaises(frappe.PermissionError):
+			boot.set_addon_available(cheese["addon"], 1)
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": "Cheese Burger", "qty": 1, "addons": [cheese]}], table=other)
+
+	def test_combo_from_order_to_invoice(self):
+		self.open_shift()
+		items = ("Burger Bun", "Cheese Slice", "Potato", "Lemon", "Milk")
+		before = self.on_hand(*items)
+		order = self.order([self.meal(self.addon("Burger Extras", "Extra Cheese"), drink="Iced Latte", qty=2, seat=1)])
+		self.assertEqual(len(order["items"]), 1)
+		meal = order["items"][0]
+		self.assertEqual((meal["rate"], order["totals"]["total"]), (1250 + 150 + 80, 2960))
+		self.assertEqual(meal["details"], ["Cheese Burger (Extra Cheese)", "French Fries", "Iced Latte"])
+		self.assertEqual(
+			{ticket["station"]: [row["item_name"] for row in ticket["items"]] for ticket in order["tickets"]},
+			{"Kitchen": ["Cheese Burger", "French Fries"], "Bar": ["Iced Latte"]},
+		)
+		self.assertEqual(order["tickets"][0]["items"][0]["combo"], "Cheese Burger Meal")
+		self.assertEqual(
+			self.on_hand(*items), [flt(b - used, 4) for b, used in zip(before, (2, 4, 0.5, 0, 0.4), strict=True)]
+		)
+
+		# The combo follows its slowest dish.
+		bar = next(ticket["name"] for ticket in order["tickets"] if ticket["station"] == "Bar")
+		kitchen.set_status(bar, "Ready")
+		self.assertEqual(orders.get_order(order["name"])["items"][0]["status"], "Sent")
+		served = orders.serve(order["name"])
+		self.assertEqual([part["status"] for part in served["items"][0]["parts"]], ["Sent", "Sent", "Served"])
+		with self.assertRaises(frappe.ValidationError):
+			orders.cancel_items(order["name"], [{"row": meal["name"], "qty": 1}], "Too late")
+		part = frappe.db.get_value("Resto Order Item", {"parent": order["name"], "item": "French Fries"}, "name")
+		with self.assertRaises(frappe.ValidationError):
+			orders.cancel_items(order["name"], [{"row": part, "qty": 1}], "Only the fries")
+
+		sold = {row["item"]: row for row in run("dish_sales", self.today())[1]}
+		bill = billing.split(order["name"], "person")["bills"][0]
+		self.assertEqual((bill["total"], bill["items"][0]["details"]), (2960, meal["details"]))
+		self.pay(order["name"], bill["name"], ("Card", 1000), ("Cash", 1960))
+		invoicing.book(bill["name"])
+		invoice = frappe.get_doc("Sales Invoice", {"resto_bill": bill["name"]})
+		self.assertEqual((invoice.grand_total, [row.item_code for row in invoice.items]), (2960, ["Cheese Burger Meal"]))
+		self.assertIn("Iced Latte", invoice.items[0].description)
+		after = {row["item"]: row for row in run("dish_sales", self.today())[1]}
+		fries = lambda rows: rows.get("French Fries", {}).get("in_combos", 0)  # noqa: E731
+		self.assertEqual(fries(after) - fries(sold), 2)
+		food = next(ticket["name"] for ticket in order["tickets"] if ticket["station"] == "Kitchen")
+		kitchen.set_status(food, "Ready")
+		self.assertEqual(orders.serve(order["name"])["status"], "Completed")
+
+	def test_combo_stays_whole_when_split_moved_or_cancelled(self):
+		self.open_shift()
+		before = self.on_hand("Burger Bun", "Lemon")
+		order = self.order([self.meal(qty=3)])
+		row = order["items"][0]["name"]
+		result = orders.split_order(order["name"], [{"row": row, "qty": 1}])
+		for side, qty in (("source", 2), ("target", 1)):
+			line = result[side]["items"][0]
+			self.assertEqual((line["qty"], [part["qty"] for part in line["parts"]]), (qty, [qty] * 3))
+			self.assertEqual(result[side]["totals"]["total"], 1250 * qty)
+		orders.set_seat(order["name"], row, 2)
+		self.assertEqual(
+			set(frappe.get_all("Resto Order Item", {"parent": order["name"]}, pluck="seat")), {2}
+		)
+		left = orders.cancel_items(order["name"], [{"row": row, "qty": 1}], "Not hungry")
+		self.assertEqual(left["totals"]["total"], 1250)
+		self.assertEqual(self.on_hand("Burger Bun", "Lemon"), [before[0] - 2, before[1] - 4])
+
+		merged = orders.merge_orders(order["name"], result["target"]["name"])["target"]
+		self.assertEqual((merged["totals"]["total"], len(merged["items"])), (2500, 2))
+		bills = billing.split(
+			merged["name"], "items", [{"label": "One", "lines": [{"row": merged["items"][0]["name"], "qty": 1}]}]
+		)["bills"]
+		self.assertEqual([bill["total"] for bill in bills], [1250, 1250])
+		for bill in bills:
+			paid = self.pay(merged["name"], bill["name"], ("Cash", 1250))
+		self.assertEqual(paid["order"]["payment_status"], "Paid")
+
+		order = self.order([self.meal()], table=self.make_table())
+		orders.cancel_order(order["name"], reason="Guest left")
+		self.assertEqual(self.on_hand("Burger Bun", "Lemon"), [before[0] - 2, before[1] - 4])
+		self.assertEqual(
+			set(frappe.get_all("Resto Order Item", {"parent": order["name"]}, pluck="kitchen_status")), {"Cancelled"}
+		)
+
+	def test_combo_uses_stock_when_paid(self):
+		self.open_shift()
+		conf = frappe.get_single("Resto Settings")
+		conf.deduct_on = "Payment"
+		conf.save()
+		buns, cheese = self.on_hand("Burger Bun", "Cheese Slice")
+		order = self.order([self.meal(self.addon("Burger Extras", "Extra Cheese"), qty=2)])
+		self.assertEqual(self.on_hand("Burger Bun"), [buns])
+		row = order["items"][0]["name"]
+		bills = billing.split(order["name"], "items", [{"lines": [{"row": row, "qty": 1}]}])["bills"]
+		self.pay(order["name"], bills[0]["name"], ("Cash", 1330))
+		self.assertEqual(self.on_hand("Burger Bun", "Cheese Slice"), [buns - 1, cheese - 2])
+
+	def test_combo_choices_are_checked(self):
+		name = "Cheese Burger Meal"
+		burger, fries = self.choice(name, "Cheese Burger"), self.choice(name, "French Fries")
+		salad, drink = self.choice(name, "Garden Salad"), self.choice(name, "Cappuccino")
+		for parts in ([], [fries], [fries, salad, drink], [fries, drink, {"choice": "gone"}]):
+			with self.assertRaises(frappe.ValidationError):
+				self.order([{"item": name, "qty": 1, "parts": parts}])
+		# A part without a choice needs no pick.
+		order = self.order([{"item": name, "qty": 1, "parts": [fries, drink]}], send=0)
+		self.assertEqual(order["items"][0]["details"][0], "Cheese Burger")
+		self.assertEqual(orders.cancel_items(order["name"], [{"row": order["items"][0]["name"]}])["items"], [])
+		for dish in ("Cappuccino", "Cheese Burger"):
+			self.addCleanup(frappe.db.set_value, "Resto Menu Item", dish, "available", 1)
+		boot.set_available("Cappuccino", 0)
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": name, "qty": 1, "parts": [burger, fries, drink]}], table=self.make_table())
+		boot.set_available("Cheese Burger", 0)
+		menu = boot.get_menu()
+		self.assertFalse(next(dish for dish in menu["dishes"] if dish["item"] == name).available)
+		doc = frappe.get_doc("Resto Menu Item", "Pizza for Two")
+		doc.append("combo_items", {"slot": "Extra", "dish": name})
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
 
 	def test_reports_run(self):
 		today = str(now_datetime().date())

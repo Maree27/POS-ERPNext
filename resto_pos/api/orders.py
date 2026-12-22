@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, cstr
 
-from resto_pos import billing, kitchen, orders
+from resto_pos import billing, choices, kitchen, orders
 from resto_pos.permissions import can, require
 from resto_pos.utils import api, now_datetime, parse, seconds_since
 
@@ -50,8 +50,19 @@ def view(order, usage=None, tickets=None):
 				"status": row.kitchen_status,
 				"free": orders.free_qty(row),
 				"paid": row.paid_qty,
+				"details": choices.details(order, row),
+				"parts": [
+					{
+						"item_name": part.item_name,
+						"qty": part.qty,
+						"addons": choices.text(part.addons),
+						"status": part.kitchen_status,
+					}
+					for part in choices.parts_of(order, row)
+				],
 			}
 			for row in order.items
+			if not row.is_part
 		],
 		"usage": usage or [],
 		"tickets": [ticket_view(ticket) for ticket in tickets or []],
@@ -69,7 +80,15 @@ def ticket_view(ticket):
 		"party": ticket.party,
 		"sent_at": str(ticket.sent_at),
 		"items": [
-			{"item_name": row.item_name, "qty": row.qty, "seat": row.seat, "notes": row.notes} for row in ticket.items
+			{
+				"item_name": row.item_name,
+				"qty": row.qty,
+				"seat": row.seat,
+				"notes": row.notes,
+				"addons": row.addons,
+				"combo": row.combo,
+			}
+			for row in ticket.items
 		],
 	}
 
@@ -146,7 +165,7 @@ def list_orders(order_type=None, state="open", search=None, start=0):
 			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i
-				where i.parent = o.name and i.kitchen_status != 'Cancelled') as dishes
+				where i.parent = o.name and i.kitchen_status != 'Cancelled' and i.is_part = 0) as dishes
 		from `tabResto Order` o where {where}
 		order by o.opened_at {"asc" if state == "open" else "desc"}
 		limit %(page)s offset %(start)s""",
@@ -197,7 +216,8 @@ def set_seat(order, row, seat):
 	if orders.free_qty(line) != line.qty:
 		frappe.throw(_("This dish is already paid."))
 	orders.drop_unpaid_bills(document)
-	line.seat = max(0, cint(seat))
+	for member in (line, *choices.parts_of(document, line)):
+		member.seat = max(0, cint(seat))
 	orders.save(document)
 	return view(document)
 
@@ -239,7 +259,7 @@ def split_order(order, picks, table=None, target=None):
 def merge_orders(order, target):
 	"""Bring everything from one order into another."""
 	rows = frappe.get_all(
-		"Resto Order Item", {"parent": order, "kitchen_status": ["!=", "Cancelled"]}, pluck="name"
+		"Resto Order Item", {"parent": order, "kitchen_status": ["!=", "Cancelled"], "is_part": 0}, pluck="name"
 	)
 	guests = frappe.db.get_value("Resto Order", order, "guests")
 	result = split_order(order, [{"row": name} for name in rows], target=target)

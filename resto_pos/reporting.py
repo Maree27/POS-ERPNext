@@ -2,7 +2,9 @@
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, flt, getdate
+from frappe.utils import cint, date_diff, flt, getdate
+
+from resto_pos.choices import unpack
 
 MAX_DAYS = 366
 
@@ -74,16 +76,11 @@ def daily_sales(values):
 
 
 def dish_sales(values):
-	return [
-		column("item_name", _("Dish"), "Data", 200),
-		column("course", _("Course"), "Data", 140),
-		column("qty", _("Sold"), "Float", 90),
-		column("amount", _("Sales"), "Currency"),
-		column("share", _("Share (%)"), "Percent", 100, total=False),
-	], rows(
+	sold = rows(
 		"""
 		select i.item, max(i.item_name) as item_name, max(m.course) as course, sum(i.qty) as qty,
-			sum(i.amount) as amount, 100 * sum(i.amount) / nullif(sum(sum(i.amount)) over (), 0) as share
+			0 as in_combos, sum(i.amount) as amount,
+			100 * sum(i.amount) / nullif(sum(sum(i.amount)) over (), 0) as share
 		from `tabResto Bill` b
 		join `tabResto Bill Item` i on i.parent = b.name
 		left join `tabResto Menu Item` m on m.name = i.item
@@ -91,6 +88,54 @@ def dish_sales(values):
 		group by i.item order by amount desc""",
 		values,
 	)
+	by_item = {row.item: row for row in sold}
+	# The money of a combo is on the combo itself. Its dishes are only counted.
+	for part in rows(
+		"""
+		select p.item, max(p.item_name) as item_name, max(p.course) as course, sum(p.qty * i.qty / c.qty) as qty
+		from `tabResto Bill` b
+		join `tabResto Bill Item` i on i.parent = b.name
+		join `tabResto Order Item` c on c.name = i.order_item and c.is_combo = 1
+		join `tabResto Order Item` p on p.parent = c.parent and p.combo_key = c.combo_key and p.is_part = 1
+		where b.status = 'Paid' and b.business_date between %(start)s and %(end)s
+		group by p.item order by qty desc""",
+		values,
+	):
+		row = by_item.get(part["item"])
+		if not row:
+			row = frappe._dict(part, qty=0, amount=0, share=0)
+			sold.append(row)
+		row.in_combos = part.qty
+	return [
+		column("item_name", _("Dish"), "Data", 200),
+		column("course", _("Course"), "Data", 140),
+		column("qty", _("Sold"), "Float", 90),
+		column("in_combos", _("Sold in Combos"), "Float", 130),
+		column("amount", _("Sales"), "Currency"),
+		column("share", _("Share (%)"), "Percent", 100, total=False),
+	], sold
+
+
+def addon_sales(values):
+	totals = {}
+	for line in rows(
+		"""
+		select i.addons, sum(i.qty) as qty from `tabResto Bill` b
+		join `tabResto Bill Item` i on i.parent = b.name
+		where b.status = 'Paid' and b.business_date between %(start)s and %(end)s and i.addons is not null
+		group by i.addons""",
+		values,
+	):
+		for addon in unpack(line.addons):
+			row = totals.setdefault(addon["name"], frappe._dict(addon=addon["name"], qty=0, amount=0))
+			count = cint(addon["count"]) * flt(line.qty)
+			row.qty += count
+			row.amount += count * flt(addon["price"])
+	return [
+		column("addon", _("Add-on"), "Data", 200),
+		column("qty", _("Sold"), "Float", 90),
+		column("amount", _("Sales"), "Currency"),
+	], sorted(totals.values(), key=lambda row: (-row.amount, -row.qty))
 
 
 def payment_modes(values):
@@ -216,6 +261,7 @@ def ingredient_consumption(values):
 REPORTS = {
 	"daily_sales": daily_sales,
 	"dish_sales": dish_sales,
+	"addon_sales": addon_sales,
 	"payment_modes": payment_modes,
 	"staff_sales": staff_sales,
 	"kitchen_speed": kitchen_speed,
@@ -271,5 +317,5 @@ def summary(filters):
 		"trend_by": "hour" if single_day else "day",
 		"types": types,
 		"modes": payment_modes(values)[1],
-		"dishes": dish_sales(values)[1][:8],
+		"dishes": [row for row in dish_sales(values)[1] if row.qty][:8],
 	}

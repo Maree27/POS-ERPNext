@@ -115,6 +115,9 @@ def make_invoice(bill):
 			{
 				"item_code": line.item,
 				"item_name": line.item_name,
+				"description": "<br>".join(
+					frappe.utils.escape_html(text) for text in (line.item_name, *(line.details or "").splitlines())
+				),
 				"qty": line.qty,
 				"rate": line.rate,
 				"price_list_rate": line.rate,

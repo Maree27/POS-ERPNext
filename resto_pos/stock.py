@@ -11,7 +11,7 @@ from frappe import _
 from frappe.utils import flt
 from frappe.utils.synchronization import filelock
 
-from resto_pos.recipes import ingredients_for, recipes
+from resto_pos.recipes import ingredients_for, needs, recipes
 from resto_pos.utils import as_system, business_date, notify, profile, read_committed, settings
 
 THROTTLE_KEY = "resto_pos_stock_post"
@@ -104,7 +104,7 @@ def record(order, lines, kot=None, direction=1):
 	now, user, store = frappe.utils.now(), frappe.session.user, warehouse()
 	rows = []
 	for line in lines:
-		for ingredient, qty in book.get(line["item"], {}).items():
+		for ingredient, qty in needs(line, book).items():
 			rows.append(
 				(
 					frappe.generate_hash(length=16),
@@ -280,7 +280,7 @@ def portions_left(book=None):
 	book = book or recipes()
 	stock = on_hand()
 	result = {}
-	for dish, needs in book.items():
-		if needs:
-			result[dish] = max(0, int(min(flt(stock.get(i, 0)) / qty for i, qty in needs.items() if qty)))
+	for dish, recipe in book.items():
+		if recipe:
+			result[dish] = max(0, int(min(flt(stock.get(i, 0)) / qty for i, qty in recipe.items() if qty)))
 	return result

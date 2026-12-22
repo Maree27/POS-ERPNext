@@ -12,6 +12,7 @@ const STYLE = `
 	.c { text-align: center } hr { border: 0; border-top: 1px dashed #000; margin: 6px 0 }
 	table { width: 100%; border-collapse: collapse } td { padding: 2px 0; vertical-align: top }
 	td:last-child { text-align: right; white-space: nowrap }
+	small { display: block; font-size: 11px; padding-left: 12px } .big small { padding-left: 0 }
 	.big td { font-size: 15px; font-weight: 700; padding: 4px 0 } .big small { display: block; font-size: 12px; font-weight: 500 }
 	.t td { font-size: 16px; font-weight: 800 } .page { break-after: page } .page:last-child { break-after: auto }`;
 
@@ -43,7 +44,7 @@ export function printTickets(tickets) {
 			<h2>${escape(place(ticket))}</h2>#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}</div><hr>
 			<table class="big">${ticket.items
 				.map(
-					(row) => `<tr><td>${escape(row.item_name)}${row.seat ? `<small>Person ${row.seat}</small>` : ""}${
+					(row) => `<tr><td>${escape(row.item_name)}${row.addons ? `<small>+ ${escape(row.addons)}</small>` : ""}${row.combo ? `<small>${escape(row.combo)}</small>` : ""}${row.seat ? `<small>Person ${row.seat}</small>` : ""}${
 						row.notes ? `<small>» ${escape(row.notes)}</small>` : ""
 					}</td><td>× ${qty(row.qty)}</td></tr>`
 				)
@@ -60,7 +61,7 @@ export function printBill(order, bill, taxes = []) {
 	printHtml(`<div class="c"><h1>${escape(boot.restaurant_name)}</h1>${lines(boot.receipt_header)}</div><hr>
 		<table><tr><td>${escape(place(order))}</td><td>#${escape(order.token)}</td></tr>
 		<tr><td>${escape(bill.label)}</td><td>${escape(bill.paid_at || new Date().toLocaleString())}</td></tr></table><hr>
-		<table>${bill.items.map((line) => `<tr><td>${qty(line.qty)} × ${escape(line.item_name)}</td><td>${money(line.amount)}</td></tr>`).join("")}</table><hr>
+		<table>${bill.items.map((line) => `<tr><td>${qty(line.qty)} × ${escape(line.item_name)}${line.details.map((text) => `<small>${escape(text)}</small>`).join("")}</td><td>${money(line.amount)}</td></tr>`).join("")}</table><hr>
 		<table>${row("Subtotal", bill.subtotal)}${row("Discount", -bill.discount, bill.discount)}
 		${row("Service charge", bill.service_charge, bill.service_charge)}
 		${row(included ? taxLabel + " (included)" : taxLabel, bill.tax, bill.tax)}${row("Rounding", bill.rounding, bill.rounding)}

@@ -158,7 +158,7 @@ export async function attempt(method, args, success) {
 export async function loadMenu(force = false) {
 	if (!state.menu || force) {
 		state.menu = await call("boot.get_menu");
-		write("menu", state.menu);
+		write("menu-v2", state.menu);
 	}
 	return state.menu;
 }

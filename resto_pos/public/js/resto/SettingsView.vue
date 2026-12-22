@@ -37,7 +37,8 @@ export default {
 				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper" },
 			].map((row) => ({ ...row, on: !!read(row.key) })),
 			links: [
-				{ href: "/desk/resto-menu-item", icon: "orders", label: "Menu and prices", hint: "Dishes, online prices, kitchen station" },
+				{ href: "/desk/resto-menu-item", icon: "orders", label: "Menu and prices", hint: "Dishes, combos, online prices, kitchen station" },
+				{ href: "/desk/resto-add-on-group", icon: "plus", label: "Add-ons", hint: "Extras such as cheese, with price and stock" },
 				{ href: "/desk/bom", icon: "stock", label: "Recipes", hint: "BOM of each dish" },
 				{ href: "/desk/resto-settings", icon: "settings", label: "Rules", hint: "Timers, stock, service charge, receipt" },
 				{ href: "/desk/resto-kitchen-station", icon: "kitchen", label: "Kitchen stations", hint: "Own timer limits for each station" },

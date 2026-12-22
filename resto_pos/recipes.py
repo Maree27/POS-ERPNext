@@ -3,6 +3,7 @@
 import frappe
 from frappe.utils import cint, flt
 
+from resto_pos.choices import unpack
 from resto_pos.utils import settings
 
 CACHE_KEY = "resto_pos_recipes"
@@ -13,7 +14,7 @@ def clear_cache(doc=None, method=None):
 
 
 def recipes():
-	"""{dish: {ingredient: quantity for one portion}} for the whole menu."""
+	"""{item: {ingredient: quantity for one portion}} for every dish and every add-on with stock."""
 	return frappe.cache.get_value(CACHE_KEY, build)
 
 
@@ -23,6 +24,12 @@ def build():
 		select m.item, coalesce(nullif(m.bom, ''), i.default_bom) as bom, i.is_stock_item
 		from `tabResto Menu Item` m
 		join `tabItem` i on i.name = m.item
+		where m.is_combo = 0
+		union
+		select i.name, i.default_bom, i.is_stock_item
+		from `tabItem` i
+		where i.name in (select a.item from `tabResto Add-on` a where a.item is not null)
+			and i.name not in (select m.item from `tabResto Menu Item` m where m.is_combo = 0)
 		""",
 		as_dict=True,
 	)
@@ -56,11 +63,25 @@ def build():
 	return result
 
 
+def needs(line, book):
+	"""{ingredient: quantity} for one portion of a line, with its add-ons."""
+	total = dict(book.get(line["item"], {}))
+	for addon in line.get("addons") or []:
+		for ingredient, qty in book.get(addon["item"], {}).items():
+			total[ingredient] = total.get(ingredient, 0) + qty * flt(addon["qty"]) * addon["count"]
+	return total
+
+
+def stock_line(row, qty=None):
+	"""What `resto_pos.stock` needs to know about a cooked row of an order."""
+	return {"item": row.item, "qty": flt(row.qty if qty is None else qty), "kot": row.kot, "addons": unpack(row.addons)}
+
+
 def ingredients_for(lines):
-	"""Total ingredients for [{item, qty}, ...]."""
+	"""Total ingredients for [{item, qty, addons}, ...]."""
 	book = recipes()
 	total = {}
 	for line in lines:
-		for ingredient, qty in book.get(line["item"], {}).items():
+		for ingredient, qty in needs(line, book).items():
 			total[ingredient] = total.get(ingredient, 0) + qty * flt(line["qty"])
 	return total
