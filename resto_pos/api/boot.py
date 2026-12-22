@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import cint, flt
 
-from resto_pos import stock
+from resto_pos import choices, stock
 from resto_pos.permissions import MANAGER, capabilities
 from resto_pos.utils import api, notify, now_datetime, revision, settings
 
@@ -65,16 +65,49 @@ def get_menu():
 	)
 	dishes = frappe.db.sql(
 		"""select m.item, m.menu_name as name, m.course, m.station, m.price, m.online_price, m.available,
-			m.description, coalesce(nullif(m.image, ''), i.image) as image
+			m.description, m.is_combo, coalesce(nullif(m.image, ''), i.image) as image
 		from `tabResto Menu Item` m join `tabItem` i on i.name = m.item
 		where i.disabled = 0
 		order by m.sort_order, m.menu_name""",
 		as_dict=True,
 	)
 	portions = stock.portions_left() if settings().pos_profile else {}
+	linked, groups, slots = choices.dish_groups(), choices.addon_groups(), choices.combo_slots()
 	for dish in dishes:
 		dish.portions = portions.get(dish["item"])
-	return {"courses": courses, "dishes": dishes, "policy": settings().stock_policy}
+		dish.groups = [name for name in linked.get(dish["item"], []) if name in groups]
+	by_item = {dish["item"]: dish for dish in dishes}
+	for dish in dishes:
+		dish.slots = slots.get(dish["item"], []) if dish.is_combo else []
+		if dish.is_combo:
+			fill_combo(dish, by_item)
+	for group in groups.values():
+		for addon in group["addons"]:
+			left = portions.get(addon.pop("item"))
+			qty = flt(addon.pop("qty"))
+			addon.portions = int(left / qty) if left is not None and qty else None
+	return {"courses": courses, "dishes": dishes, "addon_groups": groups, "policy": settings().stock_policy}
+
+
+def fill_combo(combo, by_item):
+	"""Leave out dishes that are no longer sold, and work out how many combos can still be made."""
+	left = []
+	for slot in combo.slots:
+		slot["choices"] = [choice for choice in slot["choices"] if choice.dish in by_item]
+		sellable = [choice for choice in slot["choices"] if by_item[choice.dish].available]
+		if not sellable:
+			combo.available = 0
+			continue
+		counts = [by_item[choice.dish].portions for choice in sellable]
+		if None not in counts:
+			left.append(max(count // max(1, cint(choice.qty)) for count, choice in zip(counts, sellable, strict=True)))
+	combo.portions = min(left) if left else None
+
+
+@api("toggle_availability", write=True)
+def set_addon_available(addon, available):
+	frappe.db.set_value("Resto Add-on", addon, "available", cint(available))
+	notify("menu")
 
 
 @api("toggle_availability", write=True)

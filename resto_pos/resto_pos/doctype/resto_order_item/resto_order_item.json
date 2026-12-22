@@ -12,6 +12,10 @@
   "amount",
   "seat",
   "notes",
+  "addons",
+  "is_combo",
+  "is_part",
+  "combo_key",
   "column_break_1",
   "course",
   "station",
@@ -74,6 +78,30 @@
    "label": "Notes"
   },
   {
+   "description": "Chosen add-ons with their price at the time of the order, as JSON.",
+   "fieldname": "addons",
+   "fieldtype": "Small Text",
+   "label": "Add-ons"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_combo",
+   "fieldtype": "Check",
+   "label": "Is Combo"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_part",
+   "fieldtype": "Check",
+   "label": "Part of a Combo"
+  },
+  {
+   "fieldname": "combo_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Combo Key"
+  },
+  {
    "fieldname": "column_break_1",
    "fieldtype": "Column Break"
   },
@@ -134,7 +162,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-22 07:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Order Item",

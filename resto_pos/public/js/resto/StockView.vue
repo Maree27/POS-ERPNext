@@ -2,7 +2,7 @@
 	<div class="page">
 		<header class="bar">
 			<h1>Stock</h1>
-			<div class="seg"><button :class="{ on: tab === 'items' }" @click="tab = 'items'">Ingredients</button><button :class="{ on: tab === 'log' }" @click="tab = 'log'">Movements</button><button :class="{ on: tab === 'menu' }" @click="tab = 'menu'">Dishes</button></div>
+			<div class="seg"><button :class="{ on: tab === 'items' }" @click="tab = 'items'">Ingredients</button><button :class="{ on: tab === 'log' }" @click="tab = 'log'">Movements</button><button :class="{ on: tab === 'menu' }" @click="tab = 'menu'">Menu</button></div>
 			<div class="spacer"></div>
 			<label class="search"><Icon name="search" /><span class="sr">Search stock</span><input v-model="search" type="search" placeholder="Search" /></label>
 			<button v-if="$can('manage_stock')" class="btn primary" @click="openNew"><Icon name="plus" />New ingredient</button>
@@ -30,8 +30,12 @@
 		</div>
 		<div v-else class="menu-list boxed">
 			<div v-for="dish in dishes" :key="dish.item" class="switch-row">
-				<span class="grow"><b>{{ dish.name }}</b><small>{{ dish.portions === null || dish.portions === undefined ? "No recipe" : `Stock for ${dish.portions}` }}</small></span>
+				<span class="grow"><b>{{ dish.name }}</b><small>{{ dish.portions === null || dish.portions === undefined ? (dish.is_combo ? "Combo" : "No recipe") : `Stock for ${dish.portions}` }}</small></span>
 				<button class="switch" role="switch" :aria-checked="!!dish.available" :aria-label="`${dish.name} on the menu`" :disabled="!$can('toggle_availability')" @click="toggle(dish)"><i></i></button>
+			</div>
+			<div v-for="addon in addons" :key="addon.name" class="switch-row">
+				<span class="grow"><b>{{ addon.addon_name }}</b><small>{{ addon.group }}{{ addon.portions === null ? "" : `, stock for ${addon.portions}` }}</small></span>
+				<button class="switch" role="switch" :aria-checked="!!addon.available" :aria-label="`${addon.addon_name} in ${addon.group}`" :disabled="!$can('toggle_availability')" @click="toggleAddon(addon)"><i></i></button>
 			</div>
 		</div>
 
@@ -80,6 +84,11 @@ export default {
 		},
 		dishes() {
 			return (this.state.menu?.dishes || []).filter((row) => this.match(row.name));
+		},
+		addons() {
+			return Object.values(this.state.menu?.addon_groups || {})
+				.flatMap((group) => group.addons.map((addon) => ({ ...addon, group: group.name })))
+				.filter((row) => this.match(row.addon_name));
 		},
 		low() {
 			return this.data.items.filter((row) => this.level(row)).length;
@@ -134,6 +143,9 @@ export default {
 			const done = await attempt("stock.new_ingredient", { name, uom, ...values }, `${name} created`);
 			this.busy = false;
 			if (done !== undefined) this.fresh = null;
+		},
+		async toggleAddon(addon) {
+			if ((await attempt("boot.set_addon_available", { addon: addon.name, available: addon.available ? 0 : 1 })) !== undefined) loadMenu(true).catch(() => {});
 		},
 		async toggle(dish) {
 			const available = dish.available ? 0 : 1;

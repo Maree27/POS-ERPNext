@@ -31,7 +31,7 @@
 					<div class="pick-list">
 						<div v-for="row in unpaidLines" :key="row.name" class="pick" :class="{ on: groups[active][row.name] }">
 							<button class="line-main" :disabled="!left(row)" @click="give(row, 1)">
-								<span>{{ row.item_name }}</span><small>{{ left(row) ? `${left(row)} of ${$qty(row.free)} left to give` : "All given out" }}</small>
+								<span>{{ row.item_name }}</span><small v-if="row.details.length">{{ row.details.join(", ") }}</small><small>{{ left(row) ? `${left(row)} of ${$qty(row.free)} left to give` : "All given out" }}</small>
 							</button>
 							<div v-if="groups[active][row.name]" class="mini-step">
 								<button :aria-label="`Take back one ${row.item_name}`" @click="give(row, -1)"><Icon name="minus" /></button><b>{{ groups[active][row.name] }}</b>
@@ -40,7 +40,7 @@
 							<b v-else>{{ $money(row.rate) }}</b>
 						</div>
 					</div>
-					<div class="foot-actions"><button class="btn" @click="splitting = false">Back</button><button class="btn primary grow" :disabled="busy" @click="split('items')">Make {{ billsToMake }} bills</button></div>
+					<div class="foot-actions"><button class="btn" @click="splitting = false">Back</button><button class="btn primary grow" :disabled="busy" @click="split('items')">Make {{ billsToMake }} {{ billsToMake === 1 ? "bill" : "bills" }}</button></div>
 				</template>
 
 				<template v-else>

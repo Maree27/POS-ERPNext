@@ -69,6 +69,7 @@ const NAMES = {
 	overview: "Overview",
 	daily_sales: "Daily sales",
 	dish_sales: "Dish sales",
+	addon_sales: "Add-on sales",
 	payment_modes: "Payment modes",
 	staff_sales: "Captain sales",
 	kitchen_speed: "Kitchen speed",

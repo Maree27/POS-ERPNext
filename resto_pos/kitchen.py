@@ -88,11 +88,11 @@ def mark_line(ticket_name, line, done):
 def serve_order(name):
 	"""Mark every ready dish of an order as served."""
 	order = orders.load(name)
-	tickets = {row.kot for row in order.items if row.kitchen_status == "Ready"}
+	tickets = {row.kot for row in order.items if row.kitchen_status == "Ready" and row.kot}
 	if not tickets:
 		frappe.throw(_("Nothing on this order is ready yet."))
 	for row in order.items:
-		if row.kitchen_status == "Ready":
+		if row.kot in tickets and row.kitchen_status == "Ready":
 			row.kitchen_status = "Served"
 	orders.save(order)
 	close_tickets(tickets)

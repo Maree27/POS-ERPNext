@@ -6,11 +6,13 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 
 - **Tables:** round, square and rectangular tables on a floor plan you can edit, with guest count, live status and timed reservations.
 - **Orders:** dine in, take away and online. Dishes can be ordered per person. Orders can be split, merged or moved, and tables can be joined or shared by several parties.
+- **Add-ons:** extras such as extra cheese, or a required choice such as spice level. Each one has its own price and can use stock.
+- **Combos:** meal deals at one price, with choices for the guest. Each dish goes to its own kitchen station and uses its own recipe.
 - **Kitchen (KOT):** one board per station with a running timer that turns green, yellow and red. Limits are set per station.
 - **Billing:** one bill, by person, by dish or evenly. Any bill can be paid partly in cash and partly by card.
 - **Recipe stock:** a dish with a BOM uses up its ingredients. A cheeseburger takes a bun, a patty and cheese out of stock.
 - **Cash:** shifts with opening cash, cash in and out, closing count and supervisor approval.
-- **Reports:** daily sales, dish sales, payment modes, staff sales, kitchen speed, shift cash and ingredient consumption.
+- **Reports:** daily sales, dish sales, add-on sales, payment modes, staff sales, kitchen speed, shift cash and ingredient consumption.
 
 ## Install
 
@@ -27,6 +29,17 @@ The scheduler and background workers must be running. They create the Sales Invo
 
 Try it on a test site first. Back up a live site before you install.
 
+### Update
+
+Back up the site, then:
+
+```bash
+bench update --pull --apps resto_pos
+bench --site your-site migrate
+bench build --app resto_pos
+bench restart
+```
+
 ### Sample restaurant
 
 On a test site, this adds tables, a menu, recipes, stock and one user per role:
@@ -37,6 +50,8 @@ bench --site your-site execute resto_pos.demo.create --kwargs '{"password": "cho
 
 The users are `captain`, `cashier`, `supervisor`, `manager` and `kitchen`, all `@resto.example`. Do not run this on a live site.
 
+If you made the sample restaurant before add-ons and combos existed, add them with `bench --site your-site execute resto_pos.demo.add_choices`.
+
 ## Set up your restaurant
 
 1. Create a **POS Profile** with your company, warehouse, price list, walk-in customer and payment modes (Cash, Card).
@@ -45,6 +60,21 @@ The users are `captain`, `cashier`, `supervisor`, `manager` and `kitchen`, all `
 4. For each dish that uses stock, create the Item as a non-stock item with a submitted, active default **BOM**.
 5. Open `/resto/layout` as a manager and draw the floor plan.
 6. Give each user one of the roles below.
+
+### Add-ons
+
+1. Create a **Resto Add-on Group**, such as Burger Extras, and list its add-ons with their prices.
+2. To take an add-on from stock, choose an item and how much one portion uses. The item can be an ingredient, or a prepared item with its own BOM.
+3. "Must Choose at Least" makes the group required. "Can Choose at Most" limits it. Set both to 1 for a choice such as spice level.
+4. Open each dish in **Resto Menu Item** and add the group under Add-on Groups.
+
+### Combos
+
+1. Create a non-stock Item for the combo. It needs no BOM.
+2. Create a **Resto Menu Item** for it with the combo price, and tick "This Is a Combo".
+3. List the dishes. Rows with the same Part, such as Drink, are choices. A part with one row is always included. Extra Price is added when the guest picks that dish.
+
+Add-ons of a dish can also be chosen inside a combo. Staff switch dishes, combos and add-ons on or off under Stock, Menu.
 
 ## Roles
 
@@ -66,6 +96,8 @@ The server checks every action. Hiding a button is only for convenience. System 
 
 Paying a bill marks it paid at once. A background job then creates and submits the Sales Invoice. If that fails, for example because an account is missing, the bill stays paid and supervisors see it under Reports with a "Try again" button.
 
+A combo is one line on the invoice, and add-ons are part of the price of their dish. The line description lists both. Under Dish sales, the money of a combo is on the combo, and its dishes are counted under "Sold in Combos".
+
 Ingredients are counted as used when the order goes to the kitchen (or when paid, if you choose that) and are posted as Stock Entries in batches, normally within five minutes.
 
 ## Known limits
@@ -75,6 +107,8 @@ Ingredients are counted as used when the order goes to the kitchen (or when paid
 - Cash in, cash out and shift differences are recorded in the shift but are not posted to the accounts.
 - Printing uses the browser's print window. There is no direct printer connection.
 - Online orders are entered by staff. There is no link to delivery apps.
+- A combo is moved, cancelled and paid as a whole. A kitchen note on a combo goes to every station that cooks part of it.
+- A combo has one tax treatment, that of the POS Profile, for all its dishes.
 - The POS needs a connection to the server. It does not work offline.
 
 ## Tests

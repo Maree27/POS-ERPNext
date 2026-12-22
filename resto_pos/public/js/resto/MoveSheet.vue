@@ -3,7 +3,7 @@
 		<div v-if="mode === 'split'" class="pick-list">
 			<div v-for="row in movable" :key="row.name" class="pick" :class="{ on: picks[row.name] }">
 				<button class="line-main" @click="picks[row.name] = picks[row.name] ? 0 : row.free">
-					<span>{{ row.item_name }}</span><small v-if="row.seat">Person {{ row.seat }}</small>
+					<span>{{ row.item_name }}</span><small v-if="row.details.length">{{ row.details.join(", ") }}</small><small v-if="row.seat">Person {{ row.seat }}</small>
 				</button>
 				<div class="mini-step">
 					<button :aria-label="`Fewer ${row.item_name}`" :disabled="!picks[row.name]" @click="picks[row.name]--"><Icon name="minus" /></button>

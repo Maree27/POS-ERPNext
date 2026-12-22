@@ -38,6 +38,7 @@ INGREDIENTS = {
 }
 
 COURSES = [
+	("Combos", "#C2452D"),
 	("Burgers", "#F2A900"),
 	("Pizza", "#E4572E"),
 	("Mains", "#2E7D5B"),
@@ -64,6 +65,56 @@ DISHES = {
 	"Iced Latte": ("Drinks", "Bar", 480, {"Coffee Beans": 0.018, "Milk": 0.2, "Sugar": 0.01}),
 	"Chocolate Cake": ("Desserts", "Bar", 450, {"Chocolate Cake Slice": 1}),
 	"Ice Cream Sundae": ("Desserts", "Bar", 390, {"Ice Cream": 0.15, "Milk": 0.05}),
+}
+
+# name: (least, most, {add-on: (price, ingredient, quantity)}, dishes)
+ADDONS = {
+	"Burger Extras": (
+		0,
+		0,
+		{
+			"Extra Cheese": (80, "Cheese Slice", 1),
+			"Extra Beef Patty": (280, "Beef Patty", 1),
+			"Extra Sauce": (40, "Burger Sauce", 0.02),
+		},
+		("Cheese Burger", "Double Cheese Burger", "Crispy Chicken Burger"),
+	),
+	"Pizza Toppings": (
+		0,
+		3,
+		{
+			"Extra Mozzarella": (220, "Mozzarella", 0.08),
+			"Chicken Tikka": (260, "Chicken Tikka Boti", 0.08),
+			"Tomato": (60, "Tomato", 0.05),
+		},
+		("Margherita Pizza", "Chicken Tikka Pizza"),
+	),
+	"Spice Level": (
+		1,
+		1,
+		{"Mild": (0, None, 0), "Medium": (0, None, 0), "Hot": (0, None, 0)},
+		("Tikka Rice Bowl",),
+	),
+}
+
+# name: (price, {part: [(dish, quantity, extra price)]})
+COMBOS = {
+	"Cheese Burger Meal": (
+		1250,
+		{
+			"Burger": [("Cheese Burger", 1, 0)],
+			"Side": [("French Fries", 1, 0), ("Loaded Cheese Fries", 1, 150), ("Garden Salad", 1, 50)],
+			"Drink": [("Mint Lemonade", 1, 0), ("Cappuccino", 1, 100), ("Iced Latte", 1, 150)],
+		},
+	),
+	"Pizza for Two": (
+		1990,
+		{
+			"Pizza": [("Margherita Pizza", 1, 0), ("Chicken Tikka Pizza", 1, 300)],
+			"Drinks": [("Mint Lemonade", 2, 0)],
+			"Dessert": [("Chocolate Cake", 1, 0), ("Ice Cream Sundae", 1, 0)],
+		},
+	),
 }
 
 # name: (floor, shape, seats, x, y, width, height)
@@ -232,6 +283,73 @@ def make_menu(company, profile):
 			price=price,
 			online_price=round(price * 1.1, -1),
 			sort_order=order,
+		)
+
+
+	make_addons()
+	make_combos()
+
+
+def add_choices():
+	"""Add the sample add-ons and combos to a sample restaurant made before they existed.
+
+	bench --site <site> execute resto_pos.demo.add_choices
+	"""
+	if not all(frappe.db.exists("Resto Menu Item", name) for name in DISHES):
+		frappe.throw(_("Create the sample restaurant first."))
+	insert("Resto Menu Course", "Combos", course_name="Combos", color=dict(COURSES)["Combos"], sort_order=-1)
+	make_addons()
+	make_combos()
+	frappe.db.commit()  # nosemgrep: run from the command line
+
+
+def make_addons():
+	for name, (least, most, addons, dishes) in ADDONS.items():
+		insert(
+			"Resto Add-on Group",
+			name,
+			group_name=name,
+			min_select=least,
+			max_select=most,
+			addons=[
+				{"addon_name": addon, "price": price, "item": item, "qty": qty}
+				for addon, (price, item, qty) in addons.items()
+			],
+		)
+		for dish in dishes:
+			doc = frappe.get_doc("Resto Menu Item", dish)
+			if not any(row.addon_group == name for row in doc.addon_groups):
+				doc.append("addon_groups", {"addon_group": name})
+				doc.save(ignore_permissions=True)
+
+
+def make_combos():
+	for order, (name, (price, parts)) in enumerate(COMBOS.items()):
+		insert(
+			"Item",
+			name,
+			item_code=name,
+			item_name=name,
+			item_group="Restaurant Dishes",
+			stock_uom="Nos",
+			is_stock_item=0,
+			is_sales_item=1,
+		)
+		insert(
+			"Resto Menu Item",
+			name,
+			item=name,
+			menu_name=name,
+			course="Combos",
+			price=price,
+			online_price=round(price * 1.1, -1),
+			sort_order=order - len(COMBOS),
+			is_combo=1,
+			combo_items=[
+				{"slot": slot, "dish": dish, "qty": qty, "extra_price": extra}
+				for slot, options in parts.items()
+				for dish, qty, extra in options
+			],
 		)
 
 

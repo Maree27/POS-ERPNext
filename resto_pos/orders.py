@@ -4,7 +4,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, now_datetime
 
-from resto_pos import stock
+from resto_pos import choices, stock
+from resto_pos.recipes import stock_line
 from resto_pos.utils import business_date, lock, money, next_name, notify, settings
 
 OPEN = ("Open", "In Kitchen", "Ready", "Served")
@@ -90,52 +91,99 @@ def party_letters():
 		yield chr(64 + number) if number <= 26 else f"P{number}"
 
 
+def load_dishes(codes):
+	"""{item: menu row} for the dishes asked for and every dish inside their combos."""
+
+	def fetch(items):
+		return {
+			row.item: row
+			for row in frappe.get_all(
+				"Resto Menu Item",
+				filters={"item": ["in", list(items) or [""]]},
+				fields=["item", "menu_name", "course", "station", "price", "online_price", "available", "is_combo"],
+			)
+		}
+
+	menu = fetch(codes)
+	slots = choices.combo_slots([row.item for row in menu.values() if row.is_combo])
+	inside = {choice.dish for combo in slots.values() for slot in combo for choice in slot["choices"]}
+	menu.update(fetch(inside - set(menu)))
+	linked = choices.dish_groups(menu)
+	groups = choices.addon_groups({name for names in linked.values() for name in names}) if linked else {}
+	for row in menu.values():
+		row.slots = slots.get(row.item, [])
+		row.groups = [groups[name] for name in linked.get(row.item, []) if name in groups]
+	return menu
+
+
 def add_lines(order, lines):
 	"""Append dishes. A line the server already has is skipped, so a retry never doubles an order."""
 	known = {row.client_id for row in order.items if row.client_id}
-	codes = {line.get("item") for line in lines}
-	menu = {
-		row.item: row
-		for row in frappe.get_all(
-			"Resto Menu Item",
-			filters={"item": ["in", list(codes) or [""]]},
-			fields=["item", "menu_name", "course", "station", "price", "online_price", "available"],
-		)
-	}
+	lines = [line for line in lines if not (line.get("client_id") and line["client_id"] in known)]
+	menu = load_dishes({line.get("item") for line in lines})
+	online = order.order_type == "Online"
 	added = []
 	for line in lines:
-		if line.get("client_id") and line["client_id"] in known:
-			continue
 		dish = menu.get(line.get("item"))
 		if not dish:
 			frappe.throw(_("{0} is not on the menu.").format(line.get("item")))
-		if not dish.available:
-			frappe.throw(_("{0} is sold out.").format(dish.menu_name), title=_("Sold Out"))
+		check_available(dish)
 		qty = flt(line.get("qty"))
 		if qty != cint(qty) or not 1 <= qty <= MAX_QTY:
 			frappe.throw(_("Enter a whole quantity for {0}.").format(dish.menu_name))
-		rate = flt(dish.online_price) if order.order_type == "Online" and flt(dish.online_price) else flt(dish.price)
-		added.append(
-			order.append(
-				"items",
-				{
-					"item": dish.item,
-					"item_name": dish.menu_name,
-					"course": dish.course,
-					"station": dish.station,
-					"qty": qty,
-					"rate": rate,
-					"seat": max(0, cint(line.get("seat"))),
-					"notes": cstr(line.get("notes")).strip()[:140],
-					"kitchen_status": "New",
-					"added_by": frappe.session.user,
-					"client_id": line.get("client_id"),
-				},
+		rate = flt(dish.online_price) if online and flt(dish.online_price) else flt(dish.price)
+		shared = {
+			"seat": max(0, cint(line.get("seat"))),
+			"notes": cstr(line.get("notes")).strip()[:140],
+			"kitchen_status": "New",
+			"added_by": frappe.session.user,
+		}
+		if not dish.is_combo:
+			addons = choices.pick_addons(dish.menu_name, dish.groups, line.get("addons"), online)
+			added.append(
+				order.append(
+					"items",
+					{
+						**dish_values(dish, addons),
+						**shared,
+						"qty": qty,
+						"rate": money(rate + choices.price_of(addons)),
+						"client_id": line.get("client_id"),
+					},
+				)
 			)
-		)
+			continue
+
+		key = frappe.generate_hash(length=12)
+		parts = []
+		for choice, picks in choices.pick_parts(dish.menu_name, dish.slots, line.get("parts")):
+			inner = menu[choice.dish]
+			check_available(inner)
+			addons = choices.pick_addons(inner.menu_name, inner.groups, picks, online)
+			rate += flt(choice.extra_price) + choices.price_of(addons) * cint(choice.qty)
+			parts.append({**dish_values(inner, addons), "qty": qty * cint(choice.qty)})
+		combo = {**dish_values(dish), "qty": qty, "rate": money(rate), "is_combo": 1, "client_id": line.get("client_id")}
+		added.append(order.append("items", {**combo, **shared, "combo_key": key}))
+		for part in parts:
+			order.append("items", {**part, **shared, "rate": 0, "is_part": 1, "combo_key": key})
 	if added:
 		drop_unpaid_bills(order)
 	return added
+
+
+def check_available(dish):
+	if not dish.available:
+		frappe.throw(_("{0} is sold out.").format(dish.menu_name), title=_("Sold Out"))
+
+
+def dish_values(dish, addons=None):
+	return {
+		"item": dish.item,
+		"item_name": dish.menu_name,
+		"course": dish.course,
+		"station": dish.station,
+		"addons": choices.pack(addons),
+	}
 
 
 def drop_unpaid_bills(order):
@@ -148,10 +196,10 @@ def drop_unpaid_bills(order):
 
 def send(order):
 	"""Send every held dish to its kitchen station. Returns the stock changes and new KOTs."""
-	held = [row for row in order.items if row.kitchen_status == "New"]
+	held = [row for row in order.items if row.kitchen_status == "New" and not row.is_combo]
 	if not held:
 		return [], []
-	usage = stock.check([{"item": row.item, "qty": row.qty} for row in held])
+	usage = stock.check([stock_line(row) for row in held])
 	stations = {}
 	for row in held:
 		stations.setdefault(row.station, []).append(row)
@@ -162,14 +210,13 @@ def send(order):
 			row.kot, row.kitchen_status = ticket.name, "Sent"
 		tickets.append(ticket)
 	if settings().deduct_on == "Send to Kitchen":
-		stock.record(
-			order.name, [{"item": row.item, "qty": row.qty, "kot": row.kot} for row in held]
-		)
+		stock.record(order.name, [stock_line(row) for row in held])
 	return usage, tickets
 
 
 def make_ticket(order, station, rows, kot_type="New"):
 	now = now_datetime()
+	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	ticket = frappe.new_doc("Resto KOT")
 	ticket.update(
 		{
@@ -194,6 +241,8 @@ def make_ticket(order, station, rows, kot_type="New"):
 				"qty": row.qty,
 				"seat": row.seat,
 				"notes": row.notes if kot_type == "New" else row.cancel_reason,
+				"addons": choices.text(row.addons),
+				"combo": combos.get(row.combo_key) if row.is_part else None,
 			},
 		)
 	ticket.flags.ignore_permissions = True
@@ -204,6 +253,7 @@ def make_ticket(order, station, rows, kot_type="New"):
 
 def refresh(order):
 	"""Work out amounts and status from the dishes."""
+	choices.sync_combos(order)
 	live = [row for row in order.items if row.kitchen_status != "Cancelled"]
 	for row in order.items:
 		row.amount = money(row.qty * row.rate) if row.kitchen_status != "Cancelled" else 0
@@ -211,7 +261,7 @@ def refresh(order):
 	if order.status == "Cancelled":
 		return
 
-	paid = bool(live) and all(flt(row.paid_qty) >= flt(row.qty) for row in live)
+	paid = is_paid(order)
 	some = any(flt(row.billed_qty) for row in live)
 	order.payment_status = "Paid" if paid else "Partly Paid" if some else "Unpaid"
 
@@ -226,6 +276,16 @@ def refresh(order):
 		order.status = "Open"
 	if paid and order.status == "Served":
 		complete(order)
+
+
+def priced_rows(order):
+	"""Rows that belong on a bill. The dishes inside a combo are covered by the combo."""
+	return [row for row in order.items if row.kitchen_status != "Cancelled" and not row.is_part]
+
+
+def is_paid(order):
+	rows = priced_rows(order)
+	return bool(rows) and all(flt(row.paid_qty) >= flt(row.qty) for row in rows)
 
 
 def complete(order, status="Completed"):
@@ -273,6 +333,8 @@ def find_row(order, name):
 	row = next((row for row in order.items if row.name == name), None)
 	if not row:
 		frappe.throw(_("That dish is no longer on the order. Refresh and try again."))
+	if row.is_part:
+		frappe.throw(_("{0} is part of a combo. Change the whole combo.").format(row.item_name))
 	return row
 
 
@@ -282,12 +344,22 @@ def free_qty(row):
 
 
 def carve(order, row, qty):
-	"""Return a row holding exactly `qty`, splitting the original when needed."""
+	"""Return a row holding exactly `qty`, splitting the original when needed. A combo keeps its dishes."""
 	qty = flt(qty)
 	if qty != cint(qty) or qty < 1 or qty > free_qty(row):
 		frappe.throw(_("Only {0} of {1} can be changed.").format(cint(free_qty(row)), row.item_name))
 	if qty == flt(row.qty):
 		return row
+	whole = flt(row.qty)
+	key = frappe.generate_hash(length=12) if row.is_combo else None
+	inside = choices.parts_of(order, row)
+	part = split_row(order, row, qty, key)
+	for line in inside:
+		split_row(order, line, flt(line.qty) * qty / whole, key)
+	return part
+
+
+def split_row(order, row, qty, combo_key=None):
 	row.qty = flt(row.qty) - qty
 	values = {
 		field: row.get(field)
@@ -297,6 +369,9 @@ def carve(order, row, qty):
 			"rate",
 			"seat",
 			"notes",
+			"addons",
+			"is_combo",
+			"is_part",
 			"course",
 			"station",
 			"kitchen_status",
@@ -304,11 +379,14 @@ def carve(order, row, qty):
 			"added_by",
 		)
 	}
-	return order.append("items", {**values, "qty": qty})
+	return order.append("items", {**values, "qty": qty, "combo_key": combo_key})
 
 
-def cancel_rows(order, picks, reason):
-	"""Take dishes off an order. Dishes already sent get a cancel ticket in the kitchen."""
+def cancel_rows(order, picks, reason, keep_served=False):
+	"""Take dishes off an order. Dishes already sent get a cancel ticket in the kitchen.
+
+	With `keep_served`, dishes of a combo that already reached the guest are left as they are.
+	"""
 	drop_unpaid_bills(order)
 	sent = {}
 	put_back = []
@@ -318,18 +396,24 @@ def cancel_rows(order, picks, reason):
 			continue
 		if row.kitchen_status == "New":
 			part = carve(order, row, pick.get("qty") or row.qty)
-			order.remove(part)
+			for line in (*choices.parts_of(order, part), part):
+				order.remove(line)
 			continue
-		if row.kitchen_status == "Served":
-			frappe.throw(_("{0} is already served. Use a discount or a refund.").format(row.item_name))
+		served = [line for line in choices.cooked_rows(order, row) if line.kitchen_status == "Served"]
+		if served and not keep_served:
+			frappe.throw(_("{0} is already served. Use a discount or a refund.").format(served[0].item_name))
 		part = carve(order, row, pick.get("qty") or row.qty)
-		if part.kitchen_status == "Sent":
-			# The cook has not started, so the ingredients are still there.
-			put_back.append({"item": part.item, "qty": part.qty, "kot": part.kot})
 		part.cancel_reason = reason
-		sent.setdefault(part.station, []).append(part)
+		for line in choices.cooked_rows(order, part):
+			if line.kitchen_status in ("Served", "Cancelled"):
+				continue
+			if line.kitchen_status == "Sent":
+				# The cook has not started, so the ingredients are still there.
+				put_back.append(stock_line(line))
+			line.cancel_reason = reason
+			sent.setdefault(line.station, []).append(line)
 	for station, parts in sent.items():
-		mark_ticket_items(parts)
+		mark_ticket_items(order, parts)
 		make_ticket(order, station, parts, kot_type="Cancel")
 		for part in parts:
 			part.kitchen_status = "Cancelled"
@@ -337,15 +421,26 @@ def cancel_rows(order, picks, reason):
 		stock.record(order.name, put_back, direction=-1)
 
 
-def mark_ticket_items(parts):
+def same_dish(line, row, combos):
+	"""Whether a ticket line was made from an order row like this one."""
+	return (
+		line.item == row.item
+		and cstr(line.notes) == cstr(row.notes)
+		and cstr(line.addons) == choices.text(row.addons)
+		and cstr(line.combo) == cstr(combos.get(row.combo_key) if row.is_part else None)
+	)
+
+
+def mark_ticket_items(order, parts):
 	"""Show the cancelled quantity on the original ticket too."""
+	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	for part in parts:
 		ticket = lock("Resto KOT", part.kot)
 		left = flt(part.qty)
 		for line in ticket.items:
 			if left <= 0:
 				break
-			if line.cancelled or line.item != part.item or cstr(line.notes) != cstr(part.notes):
+			if line.cancelled or not same_dish(line, part, combos):
 				continue
 			if flt(line.qty) <= left:
 				left -= flt(line.qty)
@@ -360,6 +455,8 @@ def mark_ticket_items(parts):
 						"qty": left,
 						"seat": line.seat,
 						"notes": line.notes,
+						"addons": line.addons,
+						"combo": line.combo,
 						"cancelled": 1,
 					},
 				)
@@ -381,8 +478,9 @@ def move_rows(source, target, picks):
 		if row.kitchen_status == "Cancelled":
 			continue
 		part = carve(source, row, pick.get("qty") or row.qty)
-		target.append("items", {**copy_row(part), "seat": pick.get("seat", part.seat)})
-		source.remove(part)
+		for line in (part, *choices.parts_of(source, part)):
+			target.append("items", {**copy_row(line), "seat": pick.get("seat", part.seat)})
+			source.remove(line)
 
 
 def copy_row(row):
@@ -395,8 +493,9 @@ def cancel_order(order, reason):
 		frappe.throw(_("This order has payments. Refund the bill instead."))
 	cancel_rows(
 		order,
-		[{"row": row.name} for row in list(order.items) if row.kitchen_status not in ("Cancelled", "Served")],
+		[{"row": row.name} for row in priced_rows(order) if row.kitchen_status != "Served"],
 		reason,
+		keep_served=True,
 	)
 	order.cancel_reason = reason
 	complete(order, "Cancelled")

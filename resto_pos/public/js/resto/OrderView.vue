@@ -19,13 +19,13 @@
 				<button v-if="search" class="btn" @click="search = ''">Clear search</button>
 			</div>
 			<div v-else class="dishes">
-				<button v-for="dish in dishes" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="add(dish)">
+				<button v-for="dish in dishes" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="tapDish(dish)">
 					<DishArt :name="dish.name" :course="dish.course" :image="dish.image" :color="tint(dish.course)" />
 					<span v-if="inCart(dish.item)" class="count">{{ inCart(dish.item) }}</span>
 					<span v-if="soldOut(dish)" class="flag bad">Sold out</span>
 					<span v-else-if="dish.portions !== null && dish.portions !== undefined && dish.portions <= 10" class="flag">{{ dish.portions > 0 ? `${dish.portions} left` : "Low stock" }}</span>
 					<span class="dish-name">{{ dish.name }}</span>
-					<span class="dish-price">{{ $money(price(dish)) }}</span>
+					<span class="dish-price">{{ $money(price(dish)) }}<small v-if="dish.is_combo || dish.groups.length">{{ dish.is_combo ? "Combo" : "Add-ons" }}</small></span>
 				</button>
 			</div>
 		</section>
@@ -79,10 +79,11 @@
 							<button :aria-label="`Add one ${line.item_name}`" @click="change(line, 1)"><Icon name="plus" /></button>
 						</div>
 						<b v-else class="line-qty">{{ $qty(line.qty) }}×</b>
-						<button class="line-main" :disabled="!line.draft && (!isOpen || line.status === 'Cancelled')" @click="line.draft ? (editing = inBasket(line)) : (chosen = line)">
+						<button class="line-main" :disabled="!line.draft && (!isOpen || line.status === 'Cancelled')" @click="line.draft ? edit(line) : (chosen = line)">
 							<span>{{ line.item_name }}</span>
+							<small v-for="(text, index) in line.details" :key="index" class="detail">{{ text }}<em v-if="partStatus(line, index)">{{ partStatus(line, index) }}</em></small>
 							<small v-if="line.notes">{{ line.notes }}</small>
-							<small v-if="line.draft && !line.notes" class="add-note">Add note</small>
+							<small v-if="line.draft && !line.notes" class="add-note">{{ canExtend(line) ? "Change or add note" : "Add note" }}</small>
 						</button>
 						<div class="line-end">
 							<b>{{ $money(line.amount) }}</b>
@@ -120,30 +121,18 @@
 			</footer>
 		</aside>
 
-		<Sheet v-if="editing" :title="editing.item_name" @close="editing = null">
-			<h3>Kitchen note</h3>
-			<div class="chips">
-				<button v-for="note in boot.quick_notes" :key="note" class="chip" :class="{ on: noteList(editing).includes(note) }" :aria-pressed="noteList(editing).includes(note)" @click="toggleNote(note)">{{ note }}</button>
-			</div>
-			<label>Anything else<input v-model="editing.notes" maxlength="140" @change="keep" /></label>
-			<template v-if="dineIn">
-				<h3>Who is it for?</h3>
-				<div class="chips">
-					<button v-for="n in people" :key="n" class="chip" :class="{ on: editing.seat === n }" :aria-pressed="editing.seat === n" @click="((editing.seat = n), keep())">{{ n ? `Person ${n}` : "Shared" }}</button>
-				</div>
-			</template>
-			<template #actions><button class="btn primary wide" @click="editing = null">Done</button></template>
-		</Sheet>
+		<DishSheet v-if="picking" :key="picking.line?.client_id || picking.dish.item" :dish="picking.dish" :line="picking.line" :online="info.order_type === 'Online'" :person="dineIn ? person : 0" :people="dineIn ? people : []" @close="picking = null" @save="keepPicked" />
 
 		<Sheet v-if="chosen" :title="`${$qty(chosen.qty)}× ${chosen.item_name}`" :subtitle="LABEL[chosen.status]" @close="chosen = null">
+			<ul v-if="chosen.details.length" class="plain"><li v-for="(text, index) in chosen.details" :key="index">{{ text }}<b v-if="chosen.parts[index]">{{ LABEL[chosen.parts[index].status] }}</b></li></ul>
 			<template v-if="dineIn && chosen.free === chosen.qty">
 				<h3>Who is it for?</h3>
 				<div class="chips">
 					<button v-for="n in people" :key="n" class="chip" :class="{ on: chosen.seat === n }" :aria-pressed="chosen.seat === n" @click="setSeat(n)">{{ n ? `Person ${n}` : "Shared" }}</button>
 				</div>
 			</template>
-			<ReasonForm v-if="chosen.status !== 'Served' && chosen.free && (chosen.status === 'New' || $can('void_sent'))" :max="chosen.free" :need-reason="chosen.status !== 'New'" action="Remove from order" @submit="cancelLine" />
-			<p v-else-if="chosen.status === 'Served'" class="hint">Served dishes stay on the bill. Use a discount if something was wrong.</p>
+			<ReasonForm v-if="!partServed(chosen) && chosen.free && (chosen.status === 'New' || $can('void_sent'))" :max="chosen.free" :need-reason="chosen.status !== 'New'" action="Remove from order" @submit="cancelLine" />
+			<p v-else-if="partServed(chosen)" class="hint">Served dishes stay on the bill. Use a discount if something was wrong.</p>
 			<p v-else-if="chosen.free" class="hint">This dish is in the kitchen. A manager can remove it.</p>
 		</Sheet>
 
@@ -187,6 +176,7 @@ import { ageing, attempt, boot, call, can, go, loadMenu, onChange, read, state, 
 import { printTickets } from "./print";
 import CheckoutSheet from "./CheckoutSheet.vue";
 import DishArt from "./DishArt.vue";
+import DishSheet from "./DishSheet.vue";
 import GuestForm from "./GuestForm.vue";
 import MoveSheet from "./MoveSheet.vue";
 import ReasonForm from "./ReasonForm.vue";
@@ -196,7 +186,7 @@ const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
 
 export default {
-	components: { CheckoutSheet, DishArt, GuestForm, MoveSheet, ReasonForm },
+	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, ReasonForm },
 	props: { id: String },
 	data() {
 		return {
@@ -210,7 +200,7 @@ export default {
 			course: "",
 			person: 0,
 			extraPeople: 0,
-			editing: null,
+			picking: null, // {dish, line} while the dish sheet is open
 			chosen: null,
 			sheet: null,
 			guest: {},
@@ -285,7 +275,7 @@ export default {
 			return this.order?.items.some((row) => row.status === "New");
 		},
 		hasReady() {
-			return this.order?.items.some((row) => row.status === "Ready");
+			return this.order?.items.some((row) => row.status === "Ready" || row.parts.some((part) => part.status === "Ready"));
 		},
 		steps() {
 			const at = STEPS.indexOf(this.order.status);
@@ -309,7 +299,7 @@ export default {
 		this.person = this.dineIn && (this.info.guests || 1) > 1 ? 1 : 0;
 		this.stop = onChange(["order", "payment", "floor"], this.load);
 		loadMenu(true).catch((error) => {
-			state.menu = state.menu || read("menu");
+			state.menu = state.menu || read("menu-v2");
 			toast(error.message, "bad");
 		});
 	},
@@ -348,11 +338,44 @@ export default {
 		keep() {
 			write(this.cartKey, this.cart.length ? this.cart : null);
 		},
-		add(dish) {
-			const same = this.cart.find((row) => row.item === dish.item && row.seat === this.person && !row.notes);
-			if (same) same.qty++;
-			else this.cart.push({ client_id: uid(), item: dish.item, item_name: dish.name, qty: 1, rate: this.price(dish), seat: this.dineIn ? this.person : 0, notes: "" });
+		tapDish(dish) {
+			if (dish.is_combo || dish.groups.length) this.picking = { dish, line: null };
+			else this.add(dish, { qty: 1, rate: this.price(dish), seat: this.dineIn ? this.person : 0, notes: "", addons: [], parts: [], details: [] });
+		},
+		add(dish, values) {
+			const same = this.cart.find((row) => row.item === dish.item && this.sameChoice(row, values));
+			if (same) same.qty += values.qty;
+			else this.cart.push({ client_id: uid(), item: dish.item, item_name: dish.name, ...values });
 			this.keep();
+		},
+		sameChoice(row, values) {
+			const key = ({ seat, notes, addons = [], parts = [] }) => JSON.stringify([seat, notes, addons, parts]);
+			return key(row) === key(values);
+		},
+		edit(line) {
+			const row = this.inBasket(line);
+			const dish = this.state.menu?.dishes.find((other) => other.item === row.item);
+			if (dish) this.picking = { dish, line: row };
+			else toast(`${row.item_name} is no longer on the menu.`, "bad");
+		},
+		canExtend(line) {
+			const dish = this.state.menu?.dishes.find((row) => row.item === line.item);
+			return !!dish && (!!dish.is_combo || dish.groups.length > 0);
+		},
+		keepPicked(values) {
+			const { dish, line } = this.picking;
+			if (line) Object.assign(line, values);
+			else this.add(dish, values);
+			this.keep();
+			this.picking = null;
+		},
+		/** Where one dish of a combo is, when that differs from the combo as a whole. */
+		partStatus(line, index) {
+			const part = line.draft ? null : line.parts[index];
+			return part && part.status !== line.status ? LABEL[part.status] : "";
+		},
+		partServed(line) {
+			return line.status === "Served" || line.parts.some((part) => part.status === "Served");
 		},
 		inBasket(line) {
 			return this.cart.find((row) => row.client_id === line.client_id);
@@ -367,14 +390,6 @@ export default {
 			this.extraPeople = this.people.length;
 			this.person = this.extraPeople;
 		},
-		noteList(line) {
-			return (line.notes || "").split(", ").filter(Boolean);
-		},
-		toggleNote(note) {
-			const list = this.noteList(this.editing);
-			this.editing.notes = (list.includes(note) ? list.filter((row) => row !== note) : [...list, note]).join(", ").slice(0, 140);
-			this.keep();
-		},
 		/** Runs one server action at a time and shows the order it returns. */
 		async act(method, args, success) {
 			if (this.busy) return undefined;
@@ -388,7 +403,8 @@ export default {
 			return result;
 		},
 		async submit(send) {
-			const lines = this.cart.map(({ client_id, item, qty, seat, notes }) => ({ client_id, item, qty, seat, notes }));
+			const chosen = (rows = []) => rows.map(({ addon, count }) => ({ addon, count }));
+			const lines = this.cart.map(({ client_id, item, qty, seat, notes, addons, parts = [] }) => ({ client_id, item, qty, seat, notes, addons: chosen(addons), parts: parts.map((part) => ({ choice: part.choice, addons: chosen(part.addons) })) }));
 			const { reservation, ...details } = this.draft || {};
 			const people = this.dineIn ? this.people.length - 1 : 1;
 			const args = this.order

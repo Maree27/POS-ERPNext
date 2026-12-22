@@ -14,8 +14,18 @@ def get_stock():
 	names = {row.item: row.menu_name for row in frappe.get_all("Resto Menu Item", fields=["item", "menu_name"])}
 	used_in = {}
 	for dish, needs in book.items():
+		if dish not in names:
+			continue
 		for ingredient, qty in needs.items():
 			used_in.setdefault(ingredient, []).append({"dish": names.get(dish, dish), "qty": flt(qty, 4)})
+	for addon in frappe.get_all(
+		"Resto Add-on",
+		filters={"item": ["is", "set"], "parenttype": "Resto Add-on Group"},
+		fields=["addon_name", "parent", "item", "qty"],
+	):
+		for ingredient, qty in book.get(addon.item, {}).items():
+			label = f"{addon.addon_name} ({addon.parent})"
+			used_in.setdefault(ingredient, []).append({"dish": label, "qty": flt(qty * flt(addon.qty), 4)})
 	if not used_in:
 		return {"items": [], "movements": []}
 	items = frappe.get_all(

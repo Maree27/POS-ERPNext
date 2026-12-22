@@ -9,9 +9,10 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, now_datetime
 
-from resto_pos import orders, stock
+from resto_pos import choices, orders, stock
 from resto_pos.kitchen import close_tickets
 from resto_pos.permissions import can
+from resto_pos.recipes import stock_line
 from resto_pos.utils import business_date, lock, money, notify, profile, settings
 
 SETTLED = 0.005
@@ -113,8 +114,8 @@ def set_discount(order, kind, value, reason):
 def open_lines(order):
 	return [
 		(row, orders.free_qty(row))
-		for row in order.items
-		if row.kitchen_status != "Cancelled" and orders.free_qty(row) > 0
+		for row in orders.priced_rows(order)
+		if orders.free_qty(row) > 0
 	]
 
 
@@ -188,6 +189,8 @@ def make_bill(order, label, picks):
 				"qty": qty,
 				"rate": row.rate,
 				"amount": amount,
+				"details": "\n".join(choices.details(order, row)),
+				"addons": choices.pack(choices.sold_addons(order, row)),
 			},
 		)
 	bill.update(
@@ -300,14 +303,16 @@ def settle(order, bill, now):
 		if settings().deduct_on == "Payment":
 			stock.record(
 				order.name,
-				[{"item": x.item, "qty": x.qty, "kot": rows[x.order_item].kot} for x in bill.items],
+				[
+					stock_line(cooked, flt(cooked.qty) * flt(line.qty) / flt(rows[line.order_item].qty))
+					for line in bill.items
+					for cooked in choices.cooked_rows(order, rows[line.order_item])
+				],
 			)
 	bill.flags.ignore_permissions = True
 	bill.save()
-	ready = [row for row in order.items if row.kitchen_status == "Ready"]
-	if order.order_type == "Dine In" and all(
-		flt(row.paid_qty) >= flt(row.qty) for row in order.items if row.kitchen_status != "Cancelled"
-	):
+	ready = [row for row in order.items if row.kitchen_status == "Ready" and not row.is_combo]
+	if order.order_type == "Dine In" and orders.is_paid(order):
 		# Guests who settle have eaten, even if nobody marked the plates as served.
 		for row in ready:
 			row.kitchen_status = "Served"
