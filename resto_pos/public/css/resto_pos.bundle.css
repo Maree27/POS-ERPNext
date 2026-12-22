@@ -196,3 +196,8 @@ label > input, label > select, label > textarea { display: block; margin-top: 6p
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important } }
 @media print { .rail, .bar, .strip, .toasts, .report-actions .btn { display: none !important } .shell, .stage, .page { display: block; height: auto; overflow: visible } body { background: #fff } .table-wrap { box-shadow: none; overflow: visible } .data { font-size: 11px } .data td, .data th { padding: 5px } .print-only { display: block; font-weight: 500 } }
+.one-role { display: none }
+.chips + input, .chips + label { margin-top: 10px }
+@media (max-width: 1000px) { .rights { min-width: 0 } .rights td, .rights thead th { white-space: normal; padding-inline: 8px } }
+@media (max-width: 640px) { .one-role { display: flex; overflow-x: auto; max-width: 100% } .one-role button { white-space: nowrap; flex: none } .rights .other { display: none } }
+.note-input { display: block; margin-top: 10px }

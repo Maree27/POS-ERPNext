@@ -8,14 +8,17 @@
 		</header>
 		<p class="hint">Tick what each role may do. The server checks every action, so this holds on every device. System Managers can do everything.</p>
 		<div v-if="!data" class="skeleton-grid"><i v-for="n in 6" :key="n"></i></div>
-		<div v-else class="table-wrap">
+		<div v-if="data" class="seg one-role">
+			<button v-for="role in data.roles" :key="role" :class="{ on: shown === role }" @click="shown = role">{{ role.replace("Resto ", "") }}</button>
+		</div>
+		<div v-if="data" class="table-wrap">
 			<table class="data rights">
-				<thead><tr><th>Permission</th><th v-for="role in data.roles" :key="role">{{ role.replace("Resto ", "") }}</th></tr></thead>
+				<thead><tr><th>Permission</th><th v-for="role in data.roles" :key="role" :class="{ other: shown !== role }">{{ role.replace("Resto ", "") }}</th></tr></thead>
 				<tbody v-for="group in data.groups" :key="group.label">
 					<tr class="group"><th :colspan="data.roles.length + 1">{{ group.label }}</th></tr>
 					<tr v-for="row in group.rows" :key="row.capability">
 						<td>{{ row.label }}</td>
-						<td v-for="role in data.roles" :key="role">
+						<td v-for="role in data.roles" :key="role" :class="{ other: shown !== role }">
 							<button class="tick" role="checkbox" :aria-checked="row.roles.includes(role)" :aria-label="`${role.replace('Resto ', '')}: ${row.label}`" :disabled="row.locked.includes(role)" @click="flip(row, role)"><Icon v-if="row.roles.includes(role)" name="check" /></button>
 						</td>
 					</tr>
@@ -29,7 +32,7 @@
 import { attempt, go } from "./store";
 
 export default {
-	data: () => ({ data: null, sure: false }),
+	data: () => ({ data: null, sure: false, shown: "Resto Captain" }),
 	created() {
 		this.load();
 	},
