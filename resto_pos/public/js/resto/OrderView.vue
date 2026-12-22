@@ -1,0 +1,454 @@
+<template>
+	<div class="page order" :class="{ 'ticket-open': ticketOpen }">
+		<section class="menu">
+			<header class="bar">
+				<button class="icon-btn" aria-label="Back" @click="leave"><Icon name="back" /></button>
+				<h1>{{ heading }}</h1>
+				<span v-if="order" class="muted not-phone">#{{ order.token }}</span>
+				<div class="spacer"></div>
+				<label class="search"><Icon name="search" /><span class="sr">Search dishes</span><input v-model="search" type="search" placeholder="Search dishes" /></label>
+			</header>
+			<div class="courses" role="tablist">
+				<button role="tab" :aria-selected="!course" :class="{ on: !course }" @click="course = ''">All</button>
+				<button v-for="row in courses" :key="row.name" role="tab" :aria-selected="course === row.name" :class="{ on: course === row.name }" :style="{ '--tint': row.color }" @click="course = row.name">{{ row.name }}</button>
+			</div>
+			<div v-if="!state.menu" class="skeleton-grid"><i v-for="n in 12" :key="n"></i></div>
+			<div v-else-if="!dishes.length" class="empty">
+				<h2>{{ search ? "No dish matches" : "The menu is empty" }}</h2>
+				<p>{{ search ? `Nothing called “${search}”. Check the spelling or clear the search.` : "Add dishes under Resto Menu Item in ERPNext." }}</p>
+				<button v-if="search" class="btn" @click="search = ''">Clear search</button>
+			</div>
+			<div v-else class="dishes">
+				<button v-for="dish in dishes" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="add(dish)">
+					<DishArt :name="dish.name" :course="dish.course" :image="dish.image" :color="tint(dish.course)" />
+					<span v-if="inCart(dish.item)" class="count">{{ inCart(dish.item) }}</span>
+					<span v-if="soldOut(dish)" class="flag bad">Sold out</span>
+					<span v-else-if="dish.portions !== null && dish.portions !== undefined && dish.portions <= 10" class="flag">{{ dish.portions > 0 ? `${dish.portions} left` : "Low stock" }}</span>
+					<span class="dish-name">{{ dish.name }}</span>
+					<span class="dish-price">{{ $money(price(dish)) }}</span>
+				</button>
+			</div>
+		</section>
+
+		<button class="ticket-tab only-phone" @click="ticketOpen = true">
+			<span class="count">{{ dishCount }}</span>
+			<span class="grow">{{ cart.length ? "Review and send" : "View order" }}</span>
+			<b>{{ $money(grandTotal) }}</b>
+		</button>
+
+		<aside class="ticket" aria-label="Order">
+			<header class="ticket-head">
+				<button class="icon-btn only-phone" aria-label="Back to menu" @click="ticketOpen = false"><Icon name="back" /></button>
+				<div class="grow">
+					<h2>{{ heading }}</h2>
+					<p>
+						<template v-if="order">#{{ order.token }} · {{ order.captain }} · {{ $clock(openFor) }}</template>
+						<template v-else>New order</template>
+					</p>
+				</div>
+				<button v-if="order && isOpen" class="icon-btn" aria-label="More actions" @click="sheet = 'actions'"><Icon name="more" /></button>
+			</header>
+
+			<ol v-if="order" class="steps" aria-label="Progress">
+				<li v-for="step in steps" :key="step.name" :class="step.state">{{ step.name }}</li>
+			</ol>
+
+			<div v-if="dineIn && isOpen" class="people">
+				<span class="people-label"><Icon name="people" />Ordering for</span>
+				<div class="people-row">
+					<button v-for="n in people" :key="n" :class="{ on: person === n }" :aria-pressed="person === n" @click="person = n">{{ n ? `P${n}` : "Shared" }}</button>
+					<button v-if="canOrder" aria-label="Add a person" @click="addPerson"><Icon name="plus" /></button>
+				</div>
+			</div>
+			<button v-else-if="!dineIn && isOpen" class="guest-line" @click="sheet = 'guest'">
+				<Icon :name="info.order_type === 'Online' ? 'globe' : 'bag'" />
+				<span class="grow">{{ guestLine }}</span><Icon name="note" />
+			</button>
+
+			<div class="lines">
+				<div v-if="!groups.length" class="empty small">
+					<h3>Nothing ordered yet</h3>
+					<p>{{ dineIn ? "Pick a person, then tap their dishes." : "Tap dishes to add them." }}</p>
+				</div>
+				<section v-for="group in groups" :key="group.seat">
+					<h3 v-if="dineIn">{{ group.seat ? `Person ${group.seat}` : "Shared" }}<small>{{ $money(group.total) }}</small></h3>
+					<div v-for="line in group.lines" :key="line.name || line.client_id" class="line" :class="[line.status, { draft: line.draft }]">
+						<div v-if="line.draft" class="mini-step">
+							<button :aria-label="`Remove one ${line.item_name}`" @click="change(line, -1)"><Icon :name="line.qty > 1 ? 'minus' : 'trash'" /></button>
+							<b>{{ line.qty }}</b>
+							<button :aria-label="`Add one ${line.item_name}`" @click="change(line, 1)"><Icon name="plus" /></button>
+						</div>
+						<b v-else class="line-qty">{{ $qty(line.qty) }}×</b>
+						<button class="line-main" :disabled="!line.draft && (!isOpen || line.status === 'Cancelled')" @click="line.draft ? (editing = inBasket(line)) : (chosen = line)">
+							<span>{{ line.item_name }}</span>
+							<small v-if="line.notes">{{ line.notes }}</small>
+							<small v-if="line.draft && !line.notes" class="add-note">Add note</small>
+						</button>
+						<div class="line-end">
+							<b>{{ $money(line.amount) }}</b>
+							<span v-if="!line.draft" class="pill" :class="line.status">{{ line.paid >= line.qty && line.status !== "Cancelled" ? "Paid" : LABEL[line.status] }}</span>
+						</div>
+					</div>
+				</section>
+			</div>
+
+			<footer class="ticket-foot">
+				<dl v-if="grandTotal || order">
+					<template v-if="order && !cart.length">
+						<div v-if="order.totals.discount"><dt>Discount</dt><dd>−{{ $money(order.totals.discount) }}</dd></div>
+						<div v-if="order.totals.service_charge"><dt>Service charge</dt><dd>{{ $money(order.totals.service_charge) }}</dd></div>
+						<div v-if="order.totals.tax"><dt>Tax</dt><dd>{{ $money(order.totals.tax) }}</dd></div>
+					</template>
+					<div class="sum"><dt>{{ cart.length ? "Dishes so far" : "Total" }}</dt><dd>{{ $money(grandTotal) }}</dd></div>
+				</dl>
+				<div v-if="isOpen" class="foot-actions">
+					<template v-if="cart.length">
+						<button class="btn" :disabled="busy" @click="submit(false)">Hold</button>
+						<button class="btn primary grow" :disabled="busy" @click="submit(true)"><Icon name="fire" />{{ busy ? "Sending…" : `Send ${cartCount} to kitchen` }}</button>
+					</template>
+					<template v-else-if="order">
+						<button v-if="held" class="btn primary grow" :disabled="busy" @click="submit(true)"><Icon name="fire" />Send held dishes</button>
+						<button v-if="hasReady && $can('serve')" class="btn good grow" :disabled="busy" @click="serve"><Icon name="check" />{{ dineIn ? "Mark served" : "Hand over" }}</button>
+						<button v-if="order.items.length && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="sheet = 'checkout'"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
+						<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
+					</template>
+				</div>
+				<div v-else-if="order" class="foot-actions">
+					<span class="pill" :class="order.status">{{ order.status }}</span>
+					<button v-if="order.status === 'Completed'" class="btn grow" @click="sheet = 'checkout'"><Icon name="orders" />Bills and receipts</button>
+				</div>
+			</footer>
+		</aside>
+
+		<Sheet v-if="editing" :title="editing.item_name" @close="editing = null">
+			<h3>Kitchen note</h3>
+			<div class="chips">
+				<button v-for="note in boot.quick_notes" :key="note" class="chip" :class="{ on: noteList(editing).includes(note) }" :aria-pressed="noteList(editing).includes(note)" @click="toggleNote(note)">{{ note }}</button>
+			</div>
+			<label>Anything else<input v-model="editing.notes" maxlength="140" @change="keep" /></label>
+			<template v-if="dineIn">
+				<h3>Who is it for?</h3>
+				<div class="chips">
+					<button v-for="n in people" :key="n" class="chip" :class="{ on: editing.seat === n }" :aria-pressed="editing.seat === n" @click="((editing.seat = n), keep())">{{ n ? `Person ${n}` : "Shared" }}</button>
+				</div>
+			</template>
+			<template #actions><button class="btn primary wide" @click="editing = null">Done</button></template>
+		</Sheet>
+
+		<Sheet v-if="chosen" :title="`${$qty(chosen.qty)}× ${chosen.item_name}`" :subtitle="LABEL[chosen.status]" @close="chosen = null">
+			<template v-if="dineIn && chosen.free === chosen.qty">
+				<h3>Who is it for?</h3>
+				<div class="chips">
+					<button v-for="n in people" :key="n" class="chip" :class="{ on: chosen.seat === n }" :aria-pressed="chosen.seat === n" @click="setSeat(n)">{{ n ? `Person ${n}` : "Shared" }}</button>
+				</div>
+			</template>
+			<ReasonForm v-if="chosen.status !== 'Served' && chosen.free && (chosen.status === 'New' || $can('void_sent'))" :max="chosen.free" :need-reason="chosen.status !== 'New'" action="Remove from order" @submit="cancelLine" />
+			<p v-else-if="chosen.status === 'Served'" class="hint">Served dishes stay on the bill. Use a discount if something was wrong.</p>
+			<p v-else-if="chosen.free" class="hint">This dish is in the kitchen. A manager can remove it.</p>
+		</Sheet>
+
+		<Sheet v-if="sheet === 'actions'" title="Order actions" @close="sheet = null">
+			<div class="menu-list">
+				<button v-if="dineIn && $can('move_order')" @click="sheet = 'move'"><Icon name="move" />Move to another table</button>
+				<button v-if="order.items.length" @click="sheet = 'split'"><Icon name="split" />Split dishes into another order</button>
+				<button v-if="$can('move_order')" @click="sheet = 'merge'"><Icon name="link" />Merge into another order</button>
+				<button @click="sheet = 'guest'"><Icon name="people" />Guest details</button>
+				<button @click="reprint"><Icon name="print" />Print kitchen tickets</button>
+				<button v-if="$can('void_sent') || !order.items.some((row) => row.status !== 'New')" class="danger" @click="sheet = 'cancel'"><Icon name="trash" />Cancel order</button>
+			</div>
+		</Sheet>
+		<Sheet v-if="sheet === 'cancel'" :title="`Cancel order #${order.token}?`" subtitle="The kitchen is told straight away." @close="sheet = null">
+			<ReasonForm :need-reason="order.items.some((row) => row.status !== 'New')" action="Cancel order" @submit="cancelOrder" />
+		</Sheet>
+		<Sheet v-if="sheet === 'guest'" title="Guest details" @close="sheet = null">
+			<label v-if="dineIn">Number of guests<input v-model.number="guest.guests" type="number" min="1" inputmode="numeric" /></label>
+			<GuestForm v-model="guest" />
+			<template #actions><button class="btn primary wide" @click="saveGuest">Save</button></template>
+		</Sheet>
+		<MoveSheet v-if="['move', 'split', 'merge'].includes(sheet)" :mode="sheet" :order="order" @close="sheet = null" @done="moved" />
+		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" @close="closeCheckout" @update="order = $event" />
+
+		<Sheet v-if="usage" title="Sent to the kitchen" subtitle="Recipe stock after this order" @close="usage = null">
+			<table class="data">
+				<thead><tr><th>Ingredient</th><th class="r">Before</th><th class="r">Used</th><th class="r">After</th></tr></thead>
+				<tbody>
+					<tr v-for="row in usage" :key="row.item" :class="{ short: row.short }">
+						<td>{{ row.item_name }}</td><td class="r">{{ $qty(row.before) }}</td><td class="r">{{ $qty(row.used) }}</td><td class="r"><b>{{ $qty(row.after) }}</b> {{ row.uom }}</td>
+					</tr>
+				</tbody>
+			</table>
+			<template #actions><button class="btn primary wide" @click="usage = null">Close</button></template>
+		</Sheet>
+	</div>
+</template>
+
+<script>
+import { ageing, attempt, boot, call, can, go, loadMenu, onChange, read, state, toast, uid, write } from "./store";
+import { printTickets } from "./print";
+import CheckoutSheet from "./CheckoutSheet.vue";
+import DishArt from "./DishArt.vue";
+import GuestForm from "./GuestForm.vue";
+import MoveSheet from "./MoveSheet.vue";
+import ReasonForm from "./ReasonForm.vue";
+
+const LABEL = { New: "Held", Sent: "Sent", Preparing: "Cooking", Ready: "Ready", Served: "Served", Cancelled: "Cancelled" };
+const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
+const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
+
+export default {
+	components: { CheckoutSheet, DishArt, GuestForm, MoveSheet, ReasonForm },
+	props: { id: String },
+	data() {
+		return {
+			LABEL,
+			boot,
+			state,
+			order: null,
+			draft: this.id === "new" ? state.draft || read("draft") : null,
+			cart: [],
+			search: "",
+			course: "",
+			person: 0,
+			extraPeople: 0,
+			editing: null,
+			chosen: null,
+			sheet: null,
+			guest: {},
+			usage: null,
+			busy: false,
+			ticketOpen: false,
+			loadedAt: Date.now(),
+		};
+	},
+	computed: {
+		info() {
+			return this.order || this.draft || {};
+		},
+		dineIn() {
+			return this.info.order_type === "Dine In";
+		},
+		isOpen() {
+			return !this.order || !["Completed", "Cancelled"].includes(this.order.status);
+		},
+		canOrder() {
+			return can("take_order") && this.isOpen;
+		},
+		heading() {
+			const row = this.info;
+			if (this.dineIn) return `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}`;
+			return row.order_type === "Online" ? row.channel : row.order_type || "";
+		},
+		guestLine() {
+			const row = this.info;
+			return [row.customer_name, row.phone, row.channel_ref && `Ref ${row.channel_ref}`].filter(Boolean).join(" · ") || "Add guest name and phone";
+		},
+		openFor() {
+			return ageing(this.order.open_seconds, this.loadedAt);
+		},
+		cartKey() {
+			return "cart:" + (this.id === "new" ? "new:" + this.draft?.client_id : this.id);
+		},
+		courses() {
+			const used = new Set((this.state.menu?.dishes || []).map((dish) => dish.course));
+			return (this.state.menu?.courses || []).filter((row) => used.has(row.name));
+		},
+		dishes() {
+			const words = this.search.trim().toLowerCase();
+			return (this.state.menu?.dishes || []).filter((dish) => (words ? dish.name.toLowerCase().includes(words) : !this.course || dish.course === this.course));
+		},
+		people() {
+			const seats = [...(this.order?.items || []), ...this.cart].map((row) => row.seat);
+			const last = Math.max(this.info.guests || 1, this.extraPeople, ...seats);
+			return Array.from({ length: last + 1 }, (_, i) => i);
+		},
+		groups() {
+			const lines = [...(this.order?.items || []), ...this.cart.map((row) => this.cartLine(row))];
+			if (!this.dineIn) return lines.length ? [{ seat: 0, lines }] : [];
+			return this.people
+				.map((seat) => {
+					const mine = lines.filter((row) => row.seat === seat);
+					return { seat, lines: mine, total: mine.reduce((sum, row) => sum + row.amount, 0) };
+				})
+				.filter((group) => group.lines.length);
+		},
+		cartCount() {
+			return this.cart.reduce((sum, row) => sum + row.qty, 0);
+		},
+		dishCount() {
+			return this.cartCount + (this.order?.items || []).filter((row) => row.status !== "Cancelled").reduce((sum, row) => sum + row.qty, 0);
+		},
+		grandTotal() {
+			if (this.order && !this.cart.length) return this.order.totals.total;
+			return (this.order?.totals.subtotal || 0) + this.cart.reduce((sum, row) => sum + row.qty * row.rate, 0);
+		},
+		held() {
+			return this.order?.items.some((row) => row.status === "New");
+		},
+		hasReady() {
+			return this.order?.items.some((row) => row.status === "Ready");
+		},
+		steps() {
+			const at = STEPS.indexOf(this.order.status);
+			return STEPS.filter((name) => this.dineIn || name !== "Served").map((name) => {
+				const index = STEPS.indexOf(name);
+				return { name: STEP_NAMES[name] || name, state: index < at ? "done" : index === at ? "now" : "" };
+			});
+		},
+	},
+	watch: {
+		sheet(value) {
+			if (value === "guest") this.guest = { ...this.info };
+		},
+	},
+	async created() {
+		if (this.id === "new") {
+			if (!this.draft) return go("floor");
+			write("draft", this.draft);
+		} else await this.load();
+		this.cart = read(this.cartKey, []);
+		this.person = this.dineIn && (this.info.guests || 1) > 1 ? 1 : 0;
+		this.stop = onChange(["order", "payment", "floor"], this.load);
+		loadMenu(true).catch((error) => {
+			state.menu = state.menu || read("menu");
+			toast(error.message, "bad");
+		});
+	},
+	beforeUnmount() {
+		this.stop?.();
+	},
+	methods: {
+		async load() {
+			if (this.id === "new" || this.busy) return;
+			try {
+				this.order = await call("orders.get_order", { name: this.id });
+				this.loadedAt = Date.now();
+			} catch (error) {
+				toast(error.message, "bad");
+				if (!this.order && !error.offline) go("orders");
+			}
+		},
+		leave() {
+			go(this.dineIn ? "floor" : "orders");
+		},
+		price(dish) {
+			return this.info.order_type === "Online" && dish.online_price ? dish.online_price : dish.price;
+		},
+		tint(course) {
+			return this.courses.find((row) => row.name === course)?.color || "#2E7D5B";
+		},
+		soldOut(dish) {
+			return !dish.available || (this.state.menu.policy === "Block" && dish.portions !== null && dish.portions !== undefined && dish.portions < 1);
+		},
+		inCart(item) {
+			return this.cart.filter((row) => row.item === item).reduce((sum, row) => sum + row.qty, 0);
+		},
+		cartLine(row) {
+			return { ...row, draft: true, amount: row.qty * row.rate };
+		},
+		keep() {
+			write(this.cartKey, this.cart.length ? this.cart : null);
+		},
+		add(dish) {
+			const same = this.cart.find((row) => row.item === dish.item && row.seat === this.person && !row.notes);
+			if (same) same.qty++;
+			else this.cart.push({ client_id: uid(), item: dish.item, item_name: dish.name, qty: 1, rate: this.price(dish), seat: this.dineIn ? this.person : 0, notes: "" });
+			this.keep();
+		},
+		inBasket(line) {
+			return this.cart.find((row) => row.client_id === line.client_id);
+		},
+		change(line, by) {
+			const row = this.inBasket(line);
+			row.qty += by;
+			if (row.qty < 1) this.cart = this.cart.filter((other) => other !== row);
+			this.keep();
+		},
+		addPerson() {
+			this.extraPeople = this.people.length;
+			this.person = this.extraPeople;
+		},
+		noteList(line) {
+			return (line.notes || "").split(", ").filter(Boolean);
+		},
+		toggleNote(note) {
+			const list = this.noteList(this.editing);
+			this.editing.notes = (list.includes(note) ? list.filter((row) => row !== note) : [...list, note]).join(", ").slice(0, 140);
+			this.keep();
+		},
+		/** Runs one server action at a time and shows the order it returns. */
+		async act(method, args, success) {
+			if (this.busy) return undefined;
+			this.busy = true;
+			const result = await attempt(method, args, success);
+			this.busy = false;
+			if (result?.items) {
+				this.order = result;
+				this.loadedAt = Date.now();
+			}
+			return result;
+		},
+		async submit(send) {
+			const lines = this.cart.map(({ client_id, item, qty, seat, notes }) => ({ client_id, item, qty, seat, notes }));
+			const { reservation, ...details } = this.draft || {};
+			const people = this.dineIn ? this.people.length - 1 : 1;
+			const args = this.order
+				? { order: this.order.name, details: { guests: Math.max(this.order.guests, people) }, lines, send: send ? 1 : 0 }
+				: { details: { ...details, guests: Math.max(details.guests || 1, people) }, reservation, lines, send: send ? 1 : 0 };
+			const result = await this.act("orders.submit", args);
+			if (result === undefined) return;
+			write(this.cartKey, null);
+			this.cart = [];
+			this.ticketOpen = false;
+			if (send) {
+				if (result.usage.some((row) => row.short)) this.usage = result.usage;
+				else toast(`Sent to ${[...new Set(result.tickets.map((row) => row.station))].join(" and ")}`, "good");
+				if (read("print-kot")) printTickets(result.tickets);
+			} else toast("Order held. Send it when the guests are ready.");
+			if (this.id === "new") {
+				state.draft = null;
+				write("draft", null);
+				if (!this.usage) go(this.dineIn && window.innerWidth < 720 ? "floor" : "order", this.dineIn && window.innerWidth < 720 ? "" : result.name);
+				else history.replaceState({}, "", "/resto/order/" + result.name);
+			}
+			loadMenu(true).catch(() => {});
+		},
+		serve() {
+			this.act("orders.serve", { order: this.order.name }, this.dineIn ? "Marked as served" : "Handed over");
+		},
+		async setSeat(seat) {
+			if (await this.act("orders.set_seat", { order: this.order.name, row: this.chosen.name, seat })) this.chosen = null;
+		},
+		async cancelLine({ qty, reason }) {
+			const picks = [{ row: this.chosen.name, qty }];
+			if (await this.act("orders.cancel_items", { order: this.order.name, picks, reason }, "Removed")) this.chosen = null;
+		},
+		async cancelOrder({ reason }) {
+			if ((await this.act("orders.cancel_order", { order: this.order.name, reason }, "Order cancelled")) !== undefined) this.leave();
+		},
+		async saveGuest() {
+			if (this.order) {
+				const { customer_name, phone, address, channel, channel_ref, guests } = this.guest;
+				if (!(await this.act("orders.submit", { order: this.order.name, details: { customer_name, phone, address, channel, channel_ref, guests }, lines: [], send: 0 }, "Saved"))) return;
+			} else {
+				this.draft = { ...this.guest };
+				write("draft", this.draft);
+			}
+			this.sheet = null;
+		},
+		async reprint() {
+			this.sheet = null;
+			const tickets = await attempt("orders.get_tickets", { order: this.order.name });
+			if (tickets) printTickets(tickets);
+		},
+		moved(target) {
+			this.sheet = null;
+			if (target && target !== this.order.name) go("order", target);
+			else this.load();
+		},
+		closeCheckout() {
+			this.sheet = null;
+			if (this.order.status === "Completed" && this.dineIn) go("floor");
+		},
+	},
+};
+</script>

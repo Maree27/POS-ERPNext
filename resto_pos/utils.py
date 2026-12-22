@@ -1,4 +1,5 @@
 import functools
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -14,8 +15,8 @@ MAX_TRIES = 4
 def api(capability, write=False):
 	"""Whitelist a function for users with `capability`.
 
-	Writes are POST only and are run again when MariaDB picks them as a deadlock victim, which
-	happens now and then when many devices work at once.
+	Writes are POST only, see the latest committed data, and are run again when MariaDB picks them
+	as a deadlock victim, which can happen when many devices work at once.
 	"""
 
 	def decorator(fn):
@@ -25,6 +26,7 @@ def api(capability, write=False):
 			if not write:
 				return fn(*args, **kwargs)
 			for attempt in range(1, MAX_TRIES + 1):
+				read_committed()
 				try:
 					return fn(*args, **kwargs)
 				except frappe.QueryDeadlockError:
@@ -65,9 +67,26 @@ def create_sequences():
 		frappe.db.create_sequence(doctype, check_not_exists=True)
 
 
+def read_committed():
+	"""Start a transaction in which every read sees the latest committed rows.
+
+	Under MariaDB's default level, a request that waited for a lock would go on with the old data it
+	saw before waiting, and locking empty child tables would make unrelated bills deadlock.
+	Call this before the first write only: it ends the running transaction.
+	"""
+	if frappe.in_test:
+		return
+	# The level applies from the next transaction, which commit starts. Frappe opens a new
+	# connection for every request and job, so nothing else is affected.
+	frappe.db.sql("set session transaction isolation level read committed")
+	frappe.db.commit()  # nosemgrep: nothing has been written yet
+
+
 def lock(doctype, name):
-	"""Load a document and hold its row until the transaction ends."""
-	return frappe.get_doc(doctype, name, for_update=True)
+	"""Load a document and hold its row until the transaction ends. See `read_committed`."""
+	if not frappe.db.get_value(doctype, name, "name", for_update=True):
+		frappe.throw(_("This changed on another device. Refresh and try again."), frappe.DoesNotExistError)
+	return frappe.get_doc(doctype, name)
 
 
 def money(value):
@@ -104,3 +123,19 @@ def revision():
 
 def seconds_since(value, now=None):
 	return max(0, int(((now or now_datetime()) - value).total_seconds())) if value else None
+
+
+@contextmanager
+def as_system():
+	"""Book stock and accounts that the signed in person has no ERPNext rights to touch directly.
+
+	The capability check on the API call has already passed. The session is put back as it was.
+	"""
+	session, form = dict(frappe.local.session), frappe.local.form_dict
+	frappe.set_user("Administrator")
+	try:
+		yield
+	finally:
+		frappe.set_user(session["user"])
+		frappe.local.session.update(session)
+		frappe.local.form_dict = form

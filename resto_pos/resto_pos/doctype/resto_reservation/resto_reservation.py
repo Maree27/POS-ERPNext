@@ -25,7 +25,7 @@ class RestoReservation(Document):
 		clash = frappe.db.sql(
 			"""select customer_name, from_time from `tabResto Reservation`
 			where table_no = %s and status in ('Booked', 'Seated') and name != %s
-			and from_time < %s and to_time > %s limit 1""",
+			and from_time < %s and to_time > %s limit 1 lock in share mode""",
 			(self.table_no, self.name or "", self.to_time, self.from_time),
 			as_dict=True,
 		)
