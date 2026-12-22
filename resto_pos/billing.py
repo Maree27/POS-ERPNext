@@ -92,6 +92,27 @@ def order_totals(order):
 	return totals(total, order.order_type, order_discount(order, total), delivery)
 
 
+def show_payable(rows):
+	"""Give listed orders the amount guests pay, not only their dish prices.
+
+	A completed order shows what was billed, so a later change of tax or service charge leaves it alone.
+	"""
+	closed = [row.name for row in rows if row.status == "Completed"]
+	billed = {}
+	if closed:
+		billed = dict(
+			frappe.db.sql(
+				"select resto_order, sum(total) from `tabResto Bill` where resto_order in %s group by resto_order",
+				[closed],
+			)
+		)
+	for row in rows:
+		row.total = flt(billed[row.name]) if row.name in billed else order_totals(row)["total"]
+		for field in ("discount_type", "discount_value", "delivery_charge"):
+			row.pop(field, None)
+	return rows
+
+
 def order_delivery(order, subtotal):
 	"""The part of the delivery charge that belongs on a new bill, by its share of what is still open."""
 	if not flt(order.delivery_charge):

@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate
 
+from resto_pos import billing
 from resto_pos.choices import unpack
 from resto_pos.utils import business_date, day_bounds, settings
 
@@ -615,11 +616,12 @@ def day_close(values):
 		state = _("Difference") if row.status != "Open" else _("Still open")
 		add(_("Shifts"), f"{row.full_name} · {state}", None, row.difference if row.status != "Open" else None)
 	open_orders = rows(
-		"select count(*) as orders, coalesce(sum(total), 0) as total from `tabResto Order` "
+		"select name, status, order_type, total, discount_type, discount_value, delivery_charge from `tabResto Order` "
 		"where status not in ('Completed', 'Cancelled') and business_date <= %(end)s",
 		values,
-	)[0]
-	add(_("Still open"), _("Orders not paid or closed"), open_orders.orders, open_orders.total)
+	)
+	owed = sum(row.total for row in billing.show_payable(open_orders))
+	add(_("Still open"), _("Orders not paid or closed"), len(open_orders), owed)
 	return [
 		column("section", _("Section"), "Data", 150),
 		column("label", _("Detail"), "Data", 240),
