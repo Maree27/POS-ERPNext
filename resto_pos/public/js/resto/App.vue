@@ -11,6 +11,7 @@
 			<button v-for="item in extra" :key="item.view" class="rail-item not-phone" :class="{ on: active === item.view }" @click="open(item.view)">
 				<Icon :name="item.icon" /><span>{{ item.label }}</span>
 			</button>
+			<div class="rail-me not-phone" :class="{ off: !state.online }" :title="state.online ? 'Connected' : 'No connection'"><i aria-hidden="true">{{ initials }}</i><span>{{ boot.user.full_name }}</span></div>
 		</nav>
 
 		<main class="stage">
@@ -90,6 +91,9 @@ export default {
 		return { KIND, boot, state, outbox, allowed, more: false, showOutbox: false, dropping: null };
 	},
 	computed: {
+		initials() {
+			return boot.user.full_name.split(" ").filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
+		},
 		stuck() {
 			return this.outbox.rows.filter((row) => row.error);
 		},

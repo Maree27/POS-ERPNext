@@ -514,6 +514,48 @@ class TestRestaurant(IntegrationTestCase):
 			set(frappe.get_all("Resto Order Item", {"parent": order["name"]}, pluck="kitchen_status")), {"Cancelled"}
 		)
 
+	def test_notes_on_every_dish(self):
+		meal = self.meal(drink="Iced Latte", qty=2, seat=1)
+		for part, note in zip(meal["parts"], ("No  onion ", "", "Less ice"), strict=True):
+			part["notes"] = note
+		order = self.order([meal, {"item": "French Fries", "qty": 2, "notes": "Extra salt"}])
+		line, fries = order["items"]
+		self.assertEqual((line["notes"], fries["notes"]), (None, "Extra salt"))
+		self.assertEqual([part["notes"] for part in line["parts"]], ["No onion", "", "Less ice"])
+		on_tickets = lambda: {  # noqa: E731
+			(row.item, row.combo, row.qty, row.notes)
+			for row in frappe.get_all(
+				"Resto KOT Item",
+				{"parent": ["in", [ticket["name"] for ticket in order["tickets"]]]},
+				["item", "combo", "qty", "notes"],
+			)
+		}
+		self.assertIn(("Iced Latte", "Cheese Burger Meal", 2, "Less ice"), on_tickets())
+
+		# One of two portions moves to another party, then only that one gets a new note.
+		target = orders.split_order(order["name"], [{"row": fries["name"], "qty": 1}])["target"]
+		moved = orders.set_notes(target["name"], {target["items"][0]["name"]: "No salt"})
+		self.assertEqual((moved["items"][0]["notes"], len(moved["tickets"])), ("No salt", 1))
+		self.assertLessEqual(
+			{("French Fries", None, 1, "No salt"), ("French Fries", None, 1, "Extra salt")}, on_tickets()
+		)
+		parts = [part["name"] for part in line["parts"]]
+		orders.set_notes(order["name"], {parts[0]: "Well done", parts[1]: "Crispy"})
+		self.assertIn(("Cheese Burger", "Cheese Burger Meal", 2, "Well done"), on_tickets())
+		orders.cancel_items(target["name"], [{"row": target["items"][0]["name"], "qty": 1}], "Changed mind")
+
+		# Too late once the kitchen has started, and a combo row itself takes no note.
+		bar = next(ticket["name"] for ticket in order["tickets"] if ticket["station"] == "Bar")
+		kitchen.set_status(bar, "Preparing")
+		for row in (parts[2], line["name"], "unknown"):
+			with self.assertRaises(frappe.ValidationError):
+				orders.set_notes(order["name"], {row: "Hot"})
+
+		# A note on the combo as a whole, as older devices send it, reaches every dish.
+		held = self.order([self.meal(notes="Rush")], table=self.make_table(), send=0)
+		self.assertEqual([part["notes"] for part in held["items"][0]["parts"]], ["Rush"] * 3)
+		self.assertEqual(orders.set_notes(held["name"], {held["items"][0]["parts"][0]["name"]: ""})["tickets"], [])
+
 	def test_combo_uses_stock_when_paid(self):
 		self.open_shift()
 		conf = frappe.get_single("Resto Settings")

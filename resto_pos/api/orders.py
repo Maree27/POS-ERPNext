@@ -53,7 +53,7 @@ def view(order, usage=None, tickets=None):
 				"rate": row.rate,
 				"amount": row.amount,
 				"seat": row.seat,
-				"notes": row.notes,
+				"notes": None if row.is_combo else row.notes,
 				"status": row.kitchen_status,
 				"reason": row.cancel_reason if row.kitchen_status == "Cancelled" else None,
 				"rejected": row.rejected,
@@ -62,7 +62,9 @@ def view(order, usage=None, tickets=None):
 				"details": choices.details(order, row),
 				"parts": [
 					{
+						"name": part.name,
 						"item_name": part.item_name,
+						"notes": part.notes,
 						"qty": part.qty,
 						"addons": choices.text(part.addons),
 						"status": part.kitchen_status,
@@ -299,6 +301,15 @@ def set_seat(order, row, seat):
 		member.seat = max(0, cint(seat))
 	orders.save(document)
 	return view(document)
+
+
+@api("take_order", write=True)
+def set_notes(order, notes):
+	"""Change the kitchen notes of dishes on an order. notes: {row name: text}"""
+	document = orders.load(order)
+	tickets = orders.set_notes(document, parse(notes, {}))
+	orders.save(document)
+	return view(document, tickets=tickets)
 
 
 @api("take_order", write=True)

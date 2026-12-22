@@ -182,10 +182,10 @@ def add_lines(order, lines, offline=False):
 		rate = flt(dish.online_price) if online and flt(dish.online_price) else flt(dish.price)
 		shared = {
 			"seat": max(0, cint(line.get("seat"))),
-			"notes": cstr(line.get("notes")).strip()[:140],
 			"kitchen_status": "New",
 			"added_by": frappe.session.user,
 		}
+		note = clean_note(line.get("notes"))
 		if not dish.is_combo:
 			addons = choices.pick_addons(dish.menu_name, dish.groups, line.get("addons"), online)
 			added.append(
@@ -194,6 +194,7 @@ def add_lines(order, lines, offline=False):
 					{
 						**dish_values(dish, addons),
 						**shared,
+						"notes": note,
 						"qty": qty,
 						"rate": money(rate + choices.price_of(addons)),
 						"client_id": line.get("client_id"),
@@ -204,13 +205,15 @@ def add_lines(order, lines, offline=False):
 
 		key = frappe.generate_hash(length=12)
 		parts = []
-		for choice, picks in choices.pick_parts(dish.menu_name, dish.slots, line.get("parts")):
+		for choice, pick in choices.pick_parts(dish.menu_name, dish.slots, line.get("parts")):
 			inner = menu[choice.dish]
 			if not offline:
 				check_available(inner)
-			addons = choices.pick_addons(inner.menu_name, inner.groups, picks, online)
+			addons = choices.pick_addons(inner.menu_name, inner.groups, pick.get("addons"), online)
 			rate += flt(choice.extra_price) + choices.price_of(addons) * cint(choice.qty)
-			parts.append({**dish_values(inner, addons), "qty": qty * cint(choice.qty)})
+			# Every dish has its own note. A note on the combo as a whole goes to all of them.
+			own = clean_note(pick["notes"]) if "notes" in pick else note
+			parts.append({**dish_values(inner, addons), "qty": qty * cint(choice.qty), "notes": own})
 		combo = {**dish_values(dish), "qty": qty, "rate": money(rate), "is_combo": 1, "client_id": line.get("client_id")}
 		added.append(order.append("items", {**combo, **shared, "combo_key": key}))
 		for part in parts:
@@ -218,6 +221,10 @@ def add_lines(order, lines, offline=False):
 	if added:
 		drop_unpaid_bills(order)
 	return added
+
+
+def clean_note(text):
+	return " ".join(cstr(text).split())[:140]
 
 
 def check_available(dish):
@@ -496,39 +503,55 @@ def same_dish(line, row, combos):
 
 def mark_ticket_items(order, parts, reject_reason=None):
 	"""Show the cancelled quantity on the original ticket too."""
-	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	for part in parts:
-		ticket = lock("Resto KOT", part.kot)
-		left = flt(part.qty)
-		for line in sorted(ticket.items, key=lambda line: (line.seat != part.seat, line.qty != part.qty, line.idx)):
-			if left <= 0:
-				break
-			if line.cancelled or not same_dish(line, part, combos):
-				continue
-			if flt(line.qty) <= left:
-				left -= flt(line.qty)
-				line.update({"cancelled": 1, "reject_reason": reject_reason})
-			else:
-				line.qty = flt(line.qty) - left
-				ticket.append(
-					"items",
-					{
-						"item": line.item,
-						"item_name": line.item_name,
-						"qty": left,
-						"seat": line.seat,
-						"notes": line.notes,
-						"addons": line.addons,
-						"combo": line.combo,
-						"cancelled": 1,
-						"reject_reason": reject_reason,
-					},
-				)
-				left = 0
-		if all(line.cancelled for line in ticket.items):
-			ticket.status = "Cancelled"
-		ticket.flags.ignore_permissions = True
-		ticket.save()
+		change_ticket(order, part, {"cancelled": 1, "reject_reason": reject_reason})
+
+
+def change_ticket(order, part, values):
+	"""Change the ticket lines made from one order row. A line that covers more dishes is split."""
+	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
+	ticket = lock("Resto KOT", part.kot)
+	left = flt(part.qty)
+	for line in sorted(ticket.items, key=lambda line: (line.seat != part.seat, line.qty != part.qty, line.idx)):
+		if left <= 0:
+			break
+		if line.cancelled or not same_dish(line, part, combos):
+			continue
+		if flt(line.qty) <= left:
+			left -= flt(line.qty)
+			line.update(values)
+		else:
+			line.qty = flt(line.qty) - left
+			same = ("item", "item_name", "seat", "notes", "addons", "combo")
+			ticket.append("items", {**{field: line.get(field) for field in same}, "qty": left, **values})
+			left = 0
+	if all(line.cancelled for line in ticket.items):
+		ticket.status = "Cancelled"
+	ticket.flags.ignore_permissions = True
+	ticket.save()
+	return ticket
+
+
+def set_notes(order, notes):
+	"""Write kitchen notes on dishes that nobody has started. Returns the tickets that changed.
+
+	notes: {row name: text}. Each dish inside a combo has a row of its own.
+	"""
+	tickets = {}
+	for name, text in notes.items():
+		row = next((row for row in order.items if row.name == name and not row.is_combo), None)
+		if not row:
+			frappe.throw(_("This dish is no longer on the order."))
+		text = clean_note(text)
+		if text == cstr(row.notes):
+			continue
+		if row.kitchen_status not in ("New", "Sent"):
+			frappe.throw(_("The kitchen has already started {0}. Tell them in person.").format(row.item_name))
+		if row.kitchen_status == "Sent":
+			ticket = change_ticket(order, row, {"notes": text})
+			tickets[ticket.name] = ticket
+		row.notes = text
+	return list(tickets.values())
 
 
 def move_rows(source, target, picks):

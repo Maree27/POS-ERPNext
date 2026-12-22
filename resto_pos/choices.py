@@ -126,7 +126,7 @@ def pick_addons(dish_name, groups, picks, online=False):
 def pick_parts(combo_name, slots, picks):
 	"""Match the picks of a combo to its slots. A slot with one dish needs no pick.
 
-	picks: [{choice, addons}]. Returns [(choice, addon picks)] in the order of the slots.
+	picks: [{choice, addons, notes}]. Returns [(choice, pick)] in the order of the slots.
 	"""
 	by_choice = {pick.get("choice"): pick for pick in picks or []}
 	parts = []
@@ -137,7 +137,7 @@ def pick_parts(combo_name, slots, picks):
 		if len(found) != 1:
 			frappe.throw(_("{0}: choose one option for {1}.").format(combo_name, slot["slot"]))
 		pick = by_choice.pop(found[0].name, {})
-		parts.append((found[0], pick.get("addons")))
+		parts.append((found[0], pick))
 	if by_choice:
 		frappe.throw(_("{0} has changed. Choose its dishes again.").format(combo_name))
 	return parts

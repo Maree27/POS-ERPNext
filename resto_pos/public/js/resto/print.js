@@ -14,6 +14,7 @@ const STYLE = `
 	td:last-child { text-align: right; white-space: nowrap }
 	small { display: block; font-size: 11px; padding-left: 12px } .big small { padding-left: 0 }
 	.big td { font-size: 15px; font-weight: 700; padding: 4px 0 } .big small { display: block; font-size: 12px; font-weight: 500 }
+	.big p { margin: 3px 0 1px; padding: 2px 6px; border: 1.5px solid #000; font-size: 13px; font-weight: 700 }
 	.t td { font-size: 16px; font-weight: 800 } .page { break-after: page } .page:last-child { break-after: auto }`;
 
 function printHtml(body) {
@@ -46,7 +47,7 @@ export function printTickets(tickets) {
 			<table class="big">${ticket.items
 				.map(
 					(row) => `<tr><td>${escape(row.item_name)}${row.addons ? `<small>+ ${escape(row.addons)}</small>` : ""}${row.combo ? `<small>${escape(row.combo)}</small>` : ""}${row.seat ? `<small>Person ${row.seat}</small>` : ""}${
-						row.notes ? `<small>» ${escape(row.notes)}</small>` : ""
+						row.notes ? `<p>${escape(row.notes)}</p>` : ""
 					}</td><td>× ${qty(row.qty)}</td></tr>`
 				)
 				.join("")}</table></section>`

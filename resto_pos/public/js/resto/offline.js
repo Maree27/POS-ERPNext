@@ -101,7 +101,7 @@ function shownLines(rows, status) {
 	return rows
 		.filter((row) => row.kind === "submit")
 		.flatMap((row) => row.shown.lines)
-		.map((line) => ({ ...line, name: line.client_id, amount: line.qty * line.rate, status, free: 0, paid: 0, parts: [], waiting: true }));
+		.map((line) => ({ ...line, name: line.client_id, amount: line.qty * line.rate, status, free: 0, paid: 0, parts: (line.parts || []).map((part) => ({ ...part, status })), waiting: true }));
 }
 
 function progress(rows) {
