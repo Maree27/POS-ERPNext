@@ -179,7 +179,7 @@ class Loader:
 		for name, (floor, shape, seats, x, y, width, height) in TABLES.items():
 			if floor not in floors:
 				floors[floor] = self.add(
-					"Resto Floor", floor_name=free_name("Resto Floor", floor), sort_order=50 + len(floors)
+					"Resto Floor", floor_name=free_name("Resto Floor", floor), sort_order=len(floors) - 10
 				).name
 			self.tables[name] = self.add(
 				"Resto Table",

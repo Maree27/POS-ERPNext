@@ -358,7 +358,7 @@ class Check:
 				"group": group,
 				"price": price,
 				"action": "New" if new else "Update" if changed else "Same",
-				"changes": "" if new else ", ".join(words),
+				"changes": ", ".join(words) if changed and not new else "",
 			}
 		)
 

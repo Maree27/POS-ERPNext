@@ -137,6 +137,7 @@ class TestMenuFile(IntegrationTestCase):
 		self.assertRaises(frappe.PermissionError, api.check, content)
 
 	def test_sample_data_comes_and_goes(self):
+		self.without_sample()
 		tables = ("Item", "Item Price", "Item Group", "Resto Menu Item", "Resto Add-on Group", "Resto Table", "Resto Floor", "Resto Order", "Resto Order Item", "Resto Bill", "Resto Bill Item", "Resto Bill Payment", "Resto KOT", "Resto KOT Item", "Resto Reservation", "Resto Shift", "Resto Shift Count", "User", "Sales Invoice", "Stock Entry", "Resto Ingredient Usage")
 		count = lambda: {table: frappe.db.count(table) for table in tables}  # noqa: E731
 		before = count()
@@ -158,6 +159,7 @@ class TestMenuFile(IntegrationTestCase):
 		self.assertFalse(sample.loaded())
 
 	def test_sample_dish_in_a_real_sale_is_switched_off(self):
+		self.without_sample()
 		with self.patch_days(1):
 			sample.load()
 		fries, soup = sample.code_of("Truffle Fries"), sample.code_of("French Onion Soup")
@@ -180,6 +182,11 @@ class TestMenuFile(IntegrationTestCase):
 			sample.load()
 		self.assertEqual(frappe.db.get_value("Item", fries, "disabled"), 0)
 		sample.remove()
+
+	def without_sample(self):
+		"""The site may have it loaded already."""
+		if sample.loaded():
+			sample.remove()
 
 	def patch_days(self, days):
 		from unittest.mock import patch
