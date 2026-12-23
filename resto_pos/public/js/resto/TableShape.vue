@@ -1,5 +1,5 @@
 <template>
-	<div class="tbl" :class="[tone, { joined }]" :style="{ aspectRatio: `${width + PAD * 2} / ${height + PAD * 2}` }">
+	<div class="tbl" :class="[tone, { joined, round: shape === 'Round' }]" :style="{ aspectRatio: `${width + PAD * 2} / ${height + PAD * 2}` }">
 		<svg :viewBox="`${-PAD} ${-PAD} ${width + PAD * 2} ${height + PAD * 2}`" aria-hidden="true">
 			<g class="chairs" :data-taken="taken">
 				<rect v-for="(chair, index) in chairs" :key="index" x="-11" y="-5" width="22" height="10" rx="5" :class="{ sat: index < taken }" :transform="`translate(${chair.x} ${chair.y}) rotate(${chair.turn})`" />
