@@ -179,19 +179,46 @@ def split(order, mode, groups=None):
 	if mode == "single":
 		plan = [(_("Full bill") if not has_paid_bills(order) else _("Remaining"), lines)]
 	elif mode == "person":
-		seats = {}
-		for row, qty in lines:
-			seats.setdefault(cint(row.seat), []).append((row, qty))
-		plan = [
-			(_("Person {0}").format(seat) if seat else _("Shared"), seats[seat])
-			for seat in sorted(seats, key=lambda seat: (seat == 0, seat))
-		]
+		plan = [(label, picks) for _seat, label, picks in plan_people(lines)]
 	elif mode == "items":
 		plan = plan_groups(order, lines, groups or [])
 	else:
 		frappe.throw(_("Unknown way to split."))
 	for label, picks in plan:
 		make_bill(order, label, picks)
+
+
+def plan_people(lines):
+	"""[(person number, label, dishes)], shared dishes last under number 0."""
+	seats = {}
+	for row, qty in lines:
+		seats.setdefault(cint(row.seat), []).append((row, qty))
+	return [
+		(seat, _("Person {0}").format(seat) if seat else _("Shared"), seats[seat])
+		for seat in sorted(seats, key=lambda seat: (seat == 0, seat))
+	]
+
+
+def preview(order):
+	"""What each person, and all of them together, would pay for the dishes nobody paid yet."""
+	lines = open_lines(order)
+	people = [
+		{
+			"seat": seat,
+			"label": label,
+			"total": bill_totals(order, picks)["total"],
+			"items": [{"item_name": row.item_name, "qty": qty} for row, qty in picks],
+		}
+		for seat, label, picks in plan_people(lines)
+	]
+	return {"people": people, "together": bill_totals(order, lines)["total"] if lines else 0}
+
+
+def bill_totals(order, picks):
+	subtotal = sum(money(qty * flt(row.rate)) for row, qty in picks)
+	return totals(
+		subtotal, order.order_type, order_discount(order, subtotal), order_delivery(order, subtotal)
+	)
 
 
 def has_paid_bills(order):
@@ -222,10 +249,7 @@ def plan_groups(order, lines, groups):
 
 def make_bill(order, label, picks):
 	bill = frappe.new_doc("Resto Bill")
-	subtotal = 0
 	for row, qty in picks:
-		amount = money(qty * flt(row.rate))
-		subtotal += amount
 		bill.append(
 			"items",
 			{
@@ -235,7 +259,7 @@ def make_bill(order, label, picks):
 				"seat": row.seat,
 				"qty": qty,
 				"rate": row.rate,
-				"amount": amount,
+				"amount": money(qty * flt(row.rate)),
 				"details": "\n".join(choices.details(order, row)),
 				"addons": choices.pack(choices.sold_addons(order, row)),
 			},
@@ -248,12 +272,7 @@ def make_bill(order, label, picks):
 			"token": order.token,
 			"table_no": order.table_no,
 			"business_date": business_date(),
-			**totals(
-				subtotal,
-				order.order_type,
-				order_discount(order, subtotal),
-				order_delivery(order, subtotal),
-			),
+			**bill_totals(order, picks),
 		}
 	)
 	bill.flags.ignore_permissions = True

@@ -27,6 +27,7 @@
 				<p class="muted">{{ state.live ? "Live updates are on." : "Live updates are not reachable. Screens refresh every few seconds." }}</p>
 				<p class="muted">{{ state.worker ? "This device can open the POS without a connection." : "To work without a connection, open the POS over https once and leave it open for a minute." }}</p>
 				<p v-if="outbox.rows.length" class="bad">Some orders are still waiting on this device. Stay signed in until they are sent.</p>
+				<a v-if="boot.desk" class="btn" href="/desk" @click="toDesk"><Icon name="desk" />ERPNext desk</a>
 				<button class="btn" @click="logout"><Icon name="leave" />Sign out</button>
 			</section>
 		</div>
@@ -34,7 +35,7 @@
 </template>
 
 <script>
-import { boot, go, read, setTheme, state, toast, write } from "./store";
+import { boot, go, read, setTheme, state, toast, toDesk, write } from "./store";
 import { forgetDevice, outbox } from "./offline";
 
 export default {
@@ -63,6 +64,7 @@ export default {
 	methods: {
 		go,
 		setTheme,
+		toDesk,
 		flip(row) {
 			row.on = !row.on;
 			write(row.key, row.on);

@@ -240,7 +240,7 @@ async function startWorker() {
 	state.worker = true;
 }
 
-const FONTS = ["figtree", "bricolage-grotesque"].map((name) => `/assets/resto_pos/fonts/${name}-latin-wght-normal.woff2`);
+const FONTS = ["/assets/resto_pos/fonts/figtree-latin-wght-normal.woff2"];
 
 export function startOffline() {
 	// A shared tablet must not show one person what another person saw.

@@ -28,32 +28,50 @@
 			<button v-if="$can('edit_layout')" class="btn primary" @click="go('layout')">Edit floor plan</button>
 		</div>
 
-		<div v-else ref="canvas" class="plan" :class="`as-${layout}`">
-			<div class="plan-inner" :style="planStyle">
-				<button
-					v-for="table in visible"
-					:key="table.name"
-					class="table-btn"
-					:class="{ long: table.width > table.height * 1.3 }"
-					:style="layout === 'plan' ? spot(table) : null"
-					:aria-label="describe(table)"
-					@click="tap(table, $event)"
-				>
-					<TableShape :shape="table.shape" :seats="table.seats" :width="table.width" :height="table.height" :tone="table.tone" :taken="table.guests" :joined="!!table.joined_to" :name="table.name" :sections="table.sections">
-						<strong>{{ table.name }}</strong>
-						<template v-if="table.main.orders.length">
-							<span class="tbl-meta">{{ table.guests }}/{{ table.seats }}<template v-if="table.main.orders.length > 1"> · {{ table.main.orders.length }} parties</template></span>
-							<span v-if="table.wait !== null" class="timer" :class="table.waitTone">{{ $clock(table.wait) }}</span>
-							<span v-else class="tbl-meta">{{ $money(table.total) }}</span>
-						</template>
-						<span v-else-if="table.joined_to" class="tbl-meta">with {{ table.joined_to }}</span>
-						<span v-else-if="table.tone === 'dirty'" class="tbl-meta">Clean</span>
-						<span v-else-if="table.reservation" class="tbl-meta">{{ time(table.reservation.from_time) }} · {{ table.reservation.guests }}</span>
-						<span v-else class="tbl-meta">{{ table.seats }} seats</span>
-					</TableShape>
-					<span v-if="table.alert" class="table-alert" aria-label="Rejected by the kitchen">!</span>
-				</button>
+		<div v-else class="floor-body">
+			<div ref="canvas" class="plan" :class="`as-${layout}`">
+				<div class="plan-inner" :style="planStyle">
+					<button
+						v-for="table in visible"
+						:key="table.name"
+						class="table-btn"
+						:class="{ long: table.width > table.height * 1.3 }"
+						:style="layout === 'plan' ? spot(table) : null"
+						:aria-label="describe(table)"
+						@click="tap(table, $event)"
+					>
+						<TableShape :shape="table.shape" :seats="table.seats" :width="table.width" :height="table.height" :tone="table.tone" :taken="table.guests" :joined="!!table.joined_to" :name="table.name" :sections="table.sections">
+							<template v-if="table.main.reservation && ['booked', 'reserved'].includes(table.tone)">
+								<span class="tbl-no">{{ table.name }}</span>
+								<span class="tbl-guest">{{ table.main.reservation.customer_name }}</span>
+								<span class="tbl-when" :class="{ late: table.main.reservation.minutes < 0 }">{{ time(table.main.reservation.from_time) }} · {{ table.main.reservation.guests }}</span>
+							</template>
+							<strong v-else>{{ table.name }}</strong>
+							<template v-if="table.main.orders.length">
+								<span class="tbl-meta">{{ table.guests }}/{{ table.seats }}<template v-if="table.main.orders.length > 1"> · {{ table.main.orders.length }} parties</template></span>
+								<span v-if="table.wait !== null" class="timer" :class="table.waitTone">{{ $clock(table.wait) }}</span>
+								<span v-else class="tbl-meta">{{ $money(table.total) }}</span>
+							</template>
+							<span v-else-if="table.joined_to" class="tbl-meta">with {{ table.joined_to }}</span>
+							<span v-else-if="table.tone === 'dirty'" class="tbl-meta">Clean</span>
+							<span v-else-if="table.tone === 'free'" class="tbl-meta">{{ table.seats }} seats</span>
+						</TableShape>
+						<span v-if="table.reservation && table.reservation.minutes < 180 && !['booked', 'reserved'].includes(table.tone)" class="table-next"><Icon name="clock" />{{ time(table.reservation.from_time) }}</span>
+						<span v-if="table.alert" class="table-alert" aria-label="Rejected by the kitchen">!</span>
+					</button>
+				</div>
 			</div>
+			<aside v-if="arrivals.length" class="arrivals" aria-label="Bookings to come">
+				<h2>Bookings to come<small>{{ arrivals.length }}</small></h2>
+				<ul>
+					<li v-for="table in arrivals" :key="table.reservation.name">
+						<button @click="pickedName = table.main.name">
+							<span class="slot">{{ time(table.reservation.from_time) }}</span>
+							<span class="grow"><b>{{ table.reservation.customer_name }}</b><small>Table {{ table.name }} · {{ table.reservation.guests }} guests</small><small :class="{ bad: table.reservation.minutes < 0 }">{{ untilThen(table.reservation.minutes) }}</small></span>
+						</button>
+					</li>
+				</ul>
+			</aside>
 		</div>
 
 		<TableSheet v-if="picked" :table="picked" :tables="tables" @close="pickedName = null" @changed="load" />
@@ -68,12 +86,12 @@
 <script>
 import { ageing, answeredAt, boot, call, clock, go, heat, onChange, read, state, toast, uid, write } from "./store";
 import { localOrders, onSent } from "./offline";
-import { missing } from "./rules";
+import { missing, untilThen } from "./rules";
 import GuestForm from "./GuestForm.vue";
 import TableShape from "./TableShape.vue";
 import TableSheet from "./TableSheet.vue";
 
-const LABELS = { free: "Free", reserved: "Reserved", seated: "Seated", cooking: "In kitchen", ready: "Ready to serve", served: "Eating", dirty: "Needs cleaning" };
+const LABELS = { free: "Free", booked: "Booked later", reserved: "Arriving soon", seated: "Seated", cooking: "In kitchen", ready: "Ready to serve", served: "Eating", dirty: "Needs cleaning" };
 
 export default {
 	components: { GuestForm, TableShape, TableSheet },
@@ -124,6 +142,10 @@ export default {
 		},
 		picked() {
 			return this.tables.find((row) => row.name === this.pickedName);
+		},
+		/** The next booking of each table, on every floor. */
+		arrivals() {
+			return this.tables.filter((row) => row.reservation).sort((a, b) => a.reservation.from_time.localeCompare(b.reservation.from_time));
 		},
 		legend() {
 			return Object.entries(LABELS).map(([tone, label]) => ({ tone, label, count: this.visible.filter((row) => row.tone === tone).length }));
@@ -186,6 +208,7 @@ export default {
 			};
 		},
 		missing,
+		untilThen,
 		/** Each party of a divided table, with the free places. */
 		sections(table) {
 			const count = Math.max(table.split_into || 0, table.orders.length > 1 ? table.orders.length : 0);
@@ -207,10 +230,12 @@ export default {
 				return "seated";
 			}
 			if (table.needs_cleaning) return "dirty";
-			return table.reservation?.holding ? "reserved" : "free";
+			if (!table.reservation) return "free";
+			return table.reservation.holding ? "reserved" : "booked";
 		},
 		describe(table) {
-			return `Table ${table.name}, ${table.seats} seats, ${LABELS[table.tone]}`;
+			const booking = table.reservation ? `, ${table.reservation.customer_name} at ${this.time(table.reservation.from_time)}` : "";
+			return `Table ${table.name}, ${table.seats} seats, ${LABELS[table.tone]}${booking}`;
 		},
 		time(value) {
 			return value.slice(11, 16);

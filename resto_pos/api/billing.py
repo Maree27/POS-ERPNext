@@ -51,7 +51,12 @@ def checkout_view(order):
 	taxes = [
 		{"label": tax.description, "rate": tax.rate, "inclusive": tax.inclusive} for tax in billing.tax_rows()
 	]
-	return {"order": view(order), "bills": [bill_view(bill) for bill in billing.bills_of(order.name)], "taxes": taxes}
+	return {
+		"order": view(order),
+		"bills": [bill_view(bill) for bill in billing.bills_of(order.name)],
+		"taxes": taxes,
+		**billing.preview(order),
+	}
 
 
 @api("split_bill", write=True)

@@ -3,13 +3,7 @@
 		<div v-if="!data" class="skeleton-grid"><i v-for="n in 3" :key="n"></i></div>
 		<div v-else class="checkout" :class="{ solo: splitting }">
 			<section class="bills">
-				<div v-if="open && !splitting" class="chips split-modes">
-					<button class="chip" @click="split('single')">One bill</button>
-					<button v-if="hasPeople" class="chip" @click="split('person')"><Icon name="people" />By person</button>
-					<button class="chip" @click="startSplit"><Icon name="split" />By dish</button>
-					<button v-if="$can('discount') && !anyPaid" class="chip" @click="discounting = !discounting"><Icon name="tag" />Discount</button>
-				</div>
-
+				<h3 v-if="!splitting">{{ choices.length > 1 ? "Who is paying?" : "Bill" }}</h3>
 				<form v-if="discounting" class="form call-out" @submit.prevent="saveDiscount">
 					<div class="two">
 						<label>{{ discount.kind === "Percent" ? "Percent off" : "Amount off" }}<input v-model="discount.value" type="number" min="0" step="any" inputmode="decimal" /></label>
@@ -23,10 +17,10 @@
 				</form>
 
 				<template v-if="splitting">
-					<p class="hint">Choose a guest, then tap what they had.</p>
+					<p class="hint">{{ groups.length > 1 ? "Choose a guest, then tap what they had." : "Tap what this guest had. The rest stays open." }}</p>
 					<div class="chips">
-						<button v-for="(group, index) in groups" :key="index" class="chip" :class="{ on: active === index }" :aria-pressed="active === index" @click="active = index">Guest {{ index + 1 }} · {{ $money(groupTotal(group)) }}</button>
-						<button class="chip" @click="addGroup"><Icon name="plus" />Guest</button>
+						<template v-if="groups.length > 1"><button v-for="(group, index) in groups" :key="index" class="chip" :class="{ on: active === index }" :aria-pressed="active === index" @click="active = index">Guest {{ firstGuest + index }} · {{ $money(groupTotal(group)) }}</button></template>
+						<button class="chip" @click="addGroup"><Icon name="plus" />Another guest</button>
 					</div>
 					<div class="pick-list">
 						<div v-for="row in unpaidLines" :key="row.name" class="pick" :class="{ on: groups[active][row.name] }">
@@ -40,20 +34,26 @@
 							<b v-else>{{ $money(row.rate) }}</b>
 						</div>
 					</div>
-					<div class="foot-actions"><button class="btn" @click="splitting = false">Back</button><button class="btn primary grow" :disabled="busy" @click="split('items')">Make {{ billsToMake }} {{ billsToMake === 1 ? "bill" : "bills" }}</button></div>
+					<div class="foot-actions"><button class="btn" @click="splitting = false">Back</button><button class="btn primary grow" :disabled="busy || !groups.some(groupTotal)" @click="splitDishes">{{ groups.length > 1 ? "Make the bills" : `Bill these dishes · ${$money(groupTotal(groups[0]))}` }}</button></div>
 				</template>
 
 				<template v-else>
-					<button v-for="row in data.bills" :key="row.name" class="bill-card" :class="{ on: bill && row.name === bill.name, paid: row.status === 'Paid' }" :aria-pressed="bill && row.name === bill.name" @click="choose(row)">
-						<span class="grow"><b>{{ row.label }}</b><small>{{ summary(row) }}</small></span>
-						<span class="r"><b>{{ $money(row.total) }}</b><small :class="row.status === 'Paid' ? 'good' : ''">{{ row.status === "Partly Paid" ? `${$money(row.total - row.paid)} left` : row.status }}</small></span>
+					<button v-for="row in choices" :key="row.key" class="bill-card" :class="{ on: bill && row.bill === bill, paid: row.status === 'Paid' }" :aria-pressed="!!bill && row.bill === bill" :disabled="busy" @click="pick(row)">
+						<Icon :name="row.status === 'Paid' ? 'check' : 'people'" />
+						<span class="grow"><b>{{ row.label }}</b><small>{{ row.dishes }}</small></span>
+						<span class="r"><b>{{ $money(row.total) }}</b><small v-if="row.status" :class="row.status === 'Paid' ? 'good' : ''">{{ row.status }}</small></span>
 					</button>
+					<div v-if="open" class="foot-actions">
+						<button class="btn grow" @click="startSplit"><Icon name="split" />Choose dishes</button>
+						<button v-if="$can('discount') && !anyPaid" class="btn grow" @click="discounting = !discounting"><Icon name="tag" />Discount</button>
+					</div>
 				</template>
 			</section>
 
-			<section v-if="bill && !splitting" class="payment">
+			<section v-if="bill && !splitting" ref="payment" class="payment">
+				<div v-if="lastChange" class="change good big-change">Give back {{ $money(lastChange) }}</div>
 				<div class="due">
-					<small>{{ due > 0 ? "To pay" : bill.status === "Refunded" ? "Refunded" : "Settled" }}</small>
+					<small>{{ due > 0 ? `${bill.label}, to pay` : bill.status === "Refunded" ? "Refunded" : "Settled" }}</small>
 					<strong>{{ $money(due > 0 ? due : bill.total) }}</strong>
 				</div>
 				<dl class="facts">
@@ -66,26 +66,18 @@
 				</dl>
 
 				<template v-if="due > 0 && $can('take_payment')">
-					<div class="modes">
-						<button v-for="row in boot.payment_modes" :key="row.mode" :class="{ on: mode === row.mode }" :aria-pressed="mode === row.mode" @click="pickMode(row.mode)"><Icon :name="row.type === 'Cash' ? 'cash' : 'card'" />{{ row.mode }}</button>
-					</div>
-					<label class="amount">Amount in {{ mode }}<input ref="amount" v-model="amount" type="number" min="0" step="any" inputmode="decimal" @focus="$event.target.select()" /></label>
-					<div class="chips">
-						<button v-for="row in quick" :key="row.label" class="chip" @click="amount = row.value">{{ row.label }}</button>
-					</div>
+					<PayAmounts :key="`${bill.name}-${bill.paid}-${ways}`" :due="due" :share="share" @change="money = $event" />
 					<div class="stepper">
 						<span class="grow">Split evenly</span>
 						<button class="icon-btn" aria-label="Fewer people" :disabled="ways <= 1" @click="setWays(ways - 1)"><Icon name="minus" /></button>
 						<b>{{ ways === 1 ? "Off" : `${ways} ways` }}</b>
 						<button class="icon-btn" aria-label="More people" :disabled="ways >= 50" @click="setWays(ways + 1)"><Icon name="plus" /></button>
 					</div>
-					<p v-if="message" class="change" :class="message.tone">{{ message.text }}</p>
-					<button class="btn primary wide big" :disabled="busy || !(Number(amount) > 0) || tooMuch" @click="pay">{{ busy ? "Taking payment…" : `Take ${$money(Math.min(Number(amount) || 0, due))} in ${mode}` }}</button>
+					<button class="btn primary wide big" :disabled="busy || !money || !money.taken || !!money.problem" @click="pay">{{ busy ? "Taking payment…" : takeLabel }}</button>
 				</template>
 				<button v-else-if="bill.status === 'Unpaid' && !bill.total && $can('take_payment')" class="btn primary wide" :disabled="busy" @click="closeFree">Close free bill</button>
 				<p v-else-if="due > 0" class="hint">A cashier takes the payment. You can print the bill for the guests.</p>
 
-				<div v-if="lastChange" class="change good big-change">Give back {{ $money(lastChange) }}</div>
 				<div class="foot-actions">
 					<button class="btn grow" @click="print"><Icon name="print" />{{ bill.status === "Paid" ? "Print receipt" : "Print bill" }}</button>
 					<button v-if="bill.status === 'Paid' && $can('refund')" class="btn danger" @click="refunding = !refunding">Refund</button>
@@ -99,24 +91,27 @@
 <script>
 import { attempt, boot, go, read, toast, uid } from "./store";
 import { printBill, printTickets } from "./print";
+import PayAmounts from "./PayAmounts.vue";
 import ReasonForm from "./ReasonForm.vue";
 
 export default {
-	components: { ReasonForm },
-	props: { order: { type: Object, required: true } },
+	components: { PayAmounts, ReasonForm },
+	props: {
+		order: { type: Object, required: true },
+		/** The person to bill straight away, 0 for the shared dishes. */
+		seat: { type: Number, default: null },
+	},
 	emits: ["close", "update"],
 	data() {
-		const first = boot.payment_modes.find((row) => row.default) || boot.payment_modes[0];
 		return {
 			boot,
 			data: null,
 			billName: null,
-			mode: first?.mode,
-			amount: 0,
+			money: null,
 			ways: 1,
 			busy: false,
 			splitting: false,
-			groups: [{}, {}],
+			groups: [{}],
 			active: 0,
 			discounting: false,
 			discount: { kind: this.order.discount_type || "Percent", value: this.order.discount_value || "", reason: this.order.discount_reason || "" },
@@ -141,31 +136,27 @@ export default {
 		anyPaid() {
 			return this.data.bills.some((row) => row.status !== "Unpaid");
 		},
-		hasPeople() {
-			return this.order.items.some((row) => row.seat && row.status !== "Cancelled");
+		/** Every bill, and while nothing is divided yet also each person, ready to pay with one tap. */
+		choices() {
+			const { bills, people, together } = this.data;
+			const unpaid = bills.filter((row) => row.status === "Unpaid");
+			const rows = bills.map((row) => ({ key: row.name, bill: row, label: row.label, dishes: this.summary(row.items), total: row.status === "Partly Paid" ? row.total - row.paid : row.total, status: row.status === "Unpaid" ? "" : row.status }));
+			if (!this.open || people.length < 2) return rows;
+			if (unpaid.length === 1) rows.push(...people.map((row) => ({ key: `seat-${row.seat}`, seat: row.seat, label: row.label, dishes: this.summary(row.items), total: row.total })));
+			else if (unpaid.length > 1) rows.push({ key: "all", all: true, label: "All together", dishes: "One bill for everything not paid yet", total: together });
+			return rows;
 		},
-		isCash() {
-			return boot.payment_modes.find((row) => row.mode === this.mode)?.type === "Cash";
+		share() {
+			return this.ways > 1 ? Math.ceil((this.due / this.ways) * 100) / 100 : 0;
 		},
-		tooMuch() {
-			return !this.isCash && Number(this.amount) > this.due + 0.001;
+		takeLabel() {
+			const { payments = [], taken = 0 } = this.money || {};
+			const parts = payments.length > 1 ? payments.map((row) => `${this.$money(row.amount)} ${row.mode}`).join(" + ") : `${this.$money(taken)} in ${payments[0]?.mode || ""}`;
+			return payments.length ? `Take ${parts}` : "Enter an amount";
 		},
-		message() {
-			const amount = Number(this.amount) || 0;
-			if (this.tooMuch) return { tone: "bad", text: `Only ${this.$money(this.due)} is left. Only cash can give change.` };
-			if (amount > this.due) return { tone: "good", text: `Change ${this.$money(amount - this.due)}` };
-			if (amount > 0 && amount < this.due) return { tone: "", text: `${this.$money(this.due - amount)} stays open for the next payment` };
-			return null;
-		},
-		quick() {
-			const list = [{ label: "Full amount", value: this.due }, { label: "Half", value: Math.round(this.due * 50) / 100 }];
-			if (this.isCash) {
-				for (const step of [100, 500, 1000, 5000]) {
-					const value = Math.ceil(this.due / step) * step;
-					if (value > this.due && !list.some((row) => row.value === value)) list.push({ label: this.$money(value), value });
-				}
-			}
-			return list;
+		/** Guests keep counting up while they pay one after the other. */
+		firstGuest() {
+			return this.data.bills.filter((row) => row.status !== "Unpaid" && row.status !== "Refunded").length + 1;
 		},
 		taxLabel() {
 			const names = this.data.taxes.map((tax) => `${tax.label} ${tax.rate}%`).join(", ") || "Tax";
@@ -174,14 +165,15 @@ export default {
 		unpaidLines() {
 			return this.order.items.filter((row) => row.status !== "Cancelled" && row.free > 0);
 		},
-		billsToMake() {
-			return this.groups.filter((group) => Object.values(group).some(Boolean)).length + (this.unpaidLines.some((row) => this.left(row)) ? 1 : 0);
-		},
 	},
 	async created() {
 		const data = await attempt("billing.open_checkout", { order: this.order.name });
-		if (data) this.show(data);
-		else this.$emit("close");
+		if (!data) return this.$emit("close");
+		this.show(data);
+		if (this.seat !== null) {
+			await this.pickSeat(this.seat);
+			this.toPayment();
+		}
 	},
 	methods: {
 		show(data) {
@@ -194,18 +186,29 @@ export default {
 			this.billName = row?.name;
 			this.refunding = false;
 			this.ways = 1;
-			this.$nextTick(() => (this.amount = this.due));
+			this.lastChange = 0;
 		},
-		summary(bill) {
-			return bill.items.map((row) => `${this.$qty(row.qty)}× ${row.item_name}`).join(", ");
+		async pick(row) {
+			if (row.bill) this.choose(row.bill);
+			else if (row.all) await this.split("single");
+			else await this.pickSeat(row.seat);
+			this.toPayment();
 		},
-		pickMode(mode) {
-			this.mode = mode;
-			this.amount = this.ways > 1 ? this.amount : Math.min(Number(this.amount) || this.due, this.due);
+		/** On a phone the amounts sit below the list of guests. */
+		toPayment() {
+			if (window.innerWidth < 720) this.$nextTick(() => this.$refs.payment?.scrollIntoView({ behavior: "smooth", block: "start" }));
+		},
+		/** Bill one person for their own dishes. The others keep theirs open. */
+		async pickSeat(seat) {
+			const mine = () => this.data.bills.find((bill) => bill.status !== "Paid" && bill.status !== "Refunded" && bill.items.every((row) => (row.seat || 0) === seat));
+			if (!mine() && this.data.people.some((row) => row.seat === seat)) await this.split("person");
+			if (mine()) this.choose(mine());
+		},
+		summary(items) {
+			return items.map((row) => `${this.$qty(row.qty)}× ${row.item_name}`).join(", ");
 		},
 		setWays(ways) {
 			this.ways = ways;
-			this.amount = ways === 1 ? this.due : Math.ceil((this.due / ways) * 100) / 100;
 		},
 		async run(method, args, success) {
 			this.busy = true;
@@ -215,7 +218,7 @@ export default {
 			return data;
 		},
 		startSplit() {
-			this.groups = [{}, {}];
+			this.groups = [{}];
 			this.active = 0;
 			this.splitting = true;
 			this.discounting = false;
@@ -233,10 +236,13 @@ export default {
 		groupTotal(group) {
 			return this.unpaidLines.reduce((sum, row) => sum + (group[row.name] || 0) * row.rate, 0);
 		},
-		async split(mode) {
-			const groups = this.groups.map((group, index) => ({ label: `Guest ${index + 1}`, lines: Object.entries(group).filter(([, qty]) => qty).map(([row, qty]) => ({ row, qty })) }));
+		async split(mode, groups = []) {
 			this.billName = null;
-			if (await this.run("split", { order: this.order.name, mode, groups: mode === "items" ? groups : [] })) this.splitting = false;
+			return this.run("split", { order: this.order.name, mode, groups });
+		},
+		async splitDishes() {
+			const groups = this.groups.map((group, index) => ({ label: `Guest ${this.firstGuest + index}`, lines: Object.entries(group).filter(([, qty]) => qty).map(([row, qty]) => ({ row, qty })) }));
+			if (await this.split("items", groups)) this.splitting = false;
 		},
 		async saveDiscount() {
 			const { kind, value, reason } = this.discount;
@@ -246,7 +252,8 @@ export default {
 			const ways = this.ways;
 			const bill = this.billName;
 			// The same id goes with every retry, so a lost answer never charges twice.
-			const data = await this.run("pay", { order: this.order.name, bill, payments: [{ mode: this.mode, amount: Number(this.amount), client_id: this.paymentId }] });
+			const payments = this.money.payments.map(({ mode, amount }) => ({ mode, amount, client_id: `${this.paymentId}-${mode}`.slice(0, 140) }));
+			const data = await this.run("pay", { order: this.order.name, bill, payments });
 			if (!data) return;
 			this.paymentId = uid();
 			this.lastChange = data.bill.payments.at(-1)?.change || 0;

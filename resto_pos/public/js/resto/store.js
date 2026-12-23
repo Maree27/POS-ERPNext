@@ -123,7 +123,7 @@ function serverMessage(body) {
 }
 
 // The last answer to these is kept, so the screens still open without a connection.
-const KEEP = new Set(["boot.get_menu", "floor.get_floor", "kitchen.get_board", "orders.get_order", "orders.list_orders", "reservations.get_day", "shifts.get_shifts"]);
+const KEEP = new Set(["boot.get_menu", "floor.get_floor", "kitchen.get_board", "orders.get_order", "orders.list_orders", "reservations.get_book", "shifts.get_shifts"]);
 const KEEP_ORDERS = 60;
 const loadedTimes = new WeakMap();
 
@@ -320,6 +320,13 @@ export function startLive() {
 	// Even with a socket, check now and then in case a message was missed while asleep.
 	setInterval(pulse, 45000);
 	document.addEventListener("visibilitychange", pulse);
+}
+
+/** The desk needs the server, so a click without a connection stays here. */
+export function toDesk(event) {
+	if (state.online) return;
+	event.preventDefault();
+	toast("The desk opens once you are back online.", "bad");
 }
 
 export function setTheme(theme) {
