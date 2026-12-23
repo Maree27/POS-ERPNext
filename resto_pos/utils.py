@@ -110,6 +110,8 @@ def notify(kind, **data):
 
 	def publish():
 		revision = bump_revision()
+		if kind == "menu":
+			frappe.cache.set(_menu_key(), revision)
 		frappe.publish_realtime(
 			"resto_update", {"kind": kind, "revision": revision, **data}, room=get_doctype_room("Resto Order")
 		)
@@ -119,6 +121,15 @@ def notify(kind, **data):
 
 def _revision_key():
 	return frappe.cache.make_key("resto_pos_revision")
+
+
+def _menu_key():
+	return frappe.cache.make_key("resto_pos_menu_revision")
+
+
+def menu_revision():
+	"""The revision at which the menu last changed."""
+	return cint(frappe.cache.get(_menu_key()))
 
 
 def bump_revision():

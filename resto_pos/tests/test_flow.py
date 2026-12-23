@@ -2,7 +2,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
-from resto_pos import invoicing, stock
+from resto_pos import invoicing, menu, stock
 from resto_pos.api import billing, boot, floor, kitchen, offline, orders, reservations, shifts, staff
 from resto_pos.api import stock as stock_api
 from resto_pos.permissions import can
@@ -808,6 +808,105 @@ class TestRestaurant(IntegrationTestCase):
 		found = orders.list_orders(**days)
 		self.assertIn(order["name"], [row.name for row in found["orders"]])
 		self.assertGreaterEqual(found["summary"].orders, 1)
+
+	def make_item(self, price=None, **values):
+		name = f"Item {frappe.generate_hash(length=8)}"
+		values = {"item_group": "Drinks", "stock_uom": "Nos", "is_stock_item": 0, "is_sales_item": 1, **values}
+		frappe.get_doc({"doctype": "Item", "item_code": name, "item_name": f"{name} on the menu", **values}).insert()
+		if price:
+			frappe.get_doc(
+				{"doctype": "Item Price", "item_code": name, "price_list": menu.price_list(), "price_list_rate": price}
+			).insert()
+		return name
+
+	def on_screen(self, item):
+		return next((row for row in boot.get_menu()["dishes"] if row["item"] == item and not row.hidden), None)
+
+	def test_erpnext_items_are_the_menu(self):
+		before = boot.get_menu()["unpriced"]
+		juice, flour = self.make_item(price=300), self.make_item()
+		off = self.make_item(price=300, is_sales_item=0)
+		dish = self.on_screen(juice)
+		self.assertEqual((dish.name, dish.price, dish.group), (f"{juice} on the menu", 300, "Drinks"))
+		self.assertIsNone(self.on_screen(flour))
+		self.assertIsNone(self.on_screen(off))
+		self.assertEqual(boot.get_menu()["unpriced"], before + 1)
+		for item in (flour, off):
+			with self.assertRaises(frappe.ValidationError):
+				self.order([{"item": item, "qty": 1}])
+
+		order = self.order([{"item": juice, "qty": 2}])
+		self.assertEqual(order["totals"]["total"], 600)
+		self.as_user("cashier")
+		self.open_shift()
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.pay(order["name"], bill["name"], ("Cash", 600))
+		invoicing.book(bill["name"])
+		frappe.set_user("Administrator")
+		invoice = frappe.get_doc("Sales Invoice", frappe.db.get_value("Resto Bill", bill["name"], "invoice"))
+		self.assertEqual((invoice.items[0].item_code, invoice.grand_total), (juice, 600))
+
+		# Sold out needs no menu entry first, and an item taken out of use leaves the menu.
+		self.as_user("manager")
+		boot.set_available(juice, 0)
+		self.assertEqual(self.on_screen(juice).available, 0)
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": juice, "qty": 1}], table=self.make_table_as_admin())
+		boot.set_available(juice, 1)
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Item", juice, "disabled", 1)
+		self.assertIsNone(self.on_screen(juice))
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": juice, "qty": 1}], table=self.make_table())
+
+	def test_station_follows_the_item_group(self):
+		hot = frappe.get_doc(
+			{"doctype": "Item Group", "item_group_name": frappe.generate_hash(length=8), "parent_item_group": "Restaurant Dishes"}
+		).insert()
+		conf = frappe.get_single("Resto Settings")
+		conf.default_station = "Kitchen"
+		conf.save()
+		item = self.make_item(price=100, item_group=hot.name)
+		self.assertEqual(self.on_screen(item).station, "Kitchen")
+		bar = frappe.get_doc("Resto Kitchen Station", "Bar")
+		bar.append("item_groups", {"item_group": "Restaurant Dishes"})
+		bar.save()
+		self.assertEqual(self.on_screen(item).station, "Bar")
+		# A dish with its own station keeps it, and the nearest group wins.
+		self.assertEqual(self.on_screen("Cheese Burger").station, "Kitchen")
+		kitchen_station = frappe.get_doc("Resto Kitchen Station", "Kitchen")
+		kitchen_station.append("item_groups", {"item_group": hot.name})
+		kitchen_station.save()
+		order = self.order([{"item": item, "qty": 1}])
+		self.assertEqual([ticket["station"] for ticket in order["tickets"]], ["Kitchen"])
+		frappe.db.set_value("Item", item, "disabled", 1)
+		for station in (bar, kitchen_station):
+			station.item_groups = []
+			station.save()
+
+	def test_stock_item_sold_as_it_is(self):
+		can = self.make_item(price=120, is_stock_item=1)
+		stock.make_entry("Material Receipt", stock.warehouse(), {can: (10, 50)})
+		self.assertEqual(self.on_screen(can).portions, 10)
+		self.order([{"item": can, "qty": 3}])
+		self.assertEqual(stock.on_hand([can])[can], 7)
+		self.assertIn(can, [row["item"] for row in stock_api.get_stock()["items"]])
+
+	def test_combo_from_plain_items(self):
+		side, deal = self.make_item(), self.make_item(price=900)
+		frappe.get_doc(
+			{
+				"doctype": "Resto Menu Item",
+				"item": deal,
+				"is_combo": 1,
+				"combo_items": [{"slot": "Main", "dish": "Cheese Burger"}, {"slot": "Side", "dish": side}],
+			}
+		).insert()
+		self.assertIsNone(self.on_screen(side))
+		order = self.order([{"item": deal, "qty": 1}])
+		self.assertEqual(order["totals"]["total"], 900)
+		with self.assertRaises(frappe.ValidationError):
+			self.order([{"item": side, "qty": 1}, {"item": deal, "qty": 1}], table=self.make_table())
 
 	def test_lists_show_what_guests_pay(self):
 		self.as_user("cashier")

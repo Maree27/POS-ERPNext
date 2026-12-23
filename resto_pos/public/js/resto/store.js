@@ -306,6 +306,7 @@ async function pulse() {
 		const result = await call("boot.pulse");
 		if (revision !== null && result.revision !== revision) announce();
 		revision = result.revision;
+		if (state.menu && result.menu !== state.menu.revision) loadMenu(true).catch(() => {});
 	} catch {
 		// `call` already marked the app as offline
 	}

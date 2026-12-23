@@ -3,7 +3,7 @@ from frappe.utils import cint, flt
 
 from resto_pos import billing, choices, menu, stock
 from resto_pos.permissions import MANAGER, capabilities
-from resto_pos.utils import api, notify, now_datetime, revision, settings
+from resto_pos.utils import api, menu_revision, notify, now_datetime, revision, settings
 
 
 def boot_data():
@@ -84,22 +84,21 @@ def boot_data():
 @api("view_floor")
 def get_menu():
 	"""The menu with prices and how many portions the stock still covers."""
-	dishes = frappe.db.sql(
-		"""select m.item, m.menu_name as name, i.item_group as `group`, m.station, m.price, m.online_price, m.available,
-			m.description, m.is_combo, coalesce(nullif(m.image, ''), i.image) as image
-		from `tabResto Menu Item` m join `tabItem` i on i.name = m.item
-		where i.disabled = 0
-		order by m.sort_order, m.menu_name""",
-		as_dict=True,
-	)
-	menu.use_list_prices(dishes)
-	tabs = menu.tabs({dish.group for dish in dishes})
-	shown = {tab["name"] for tab in tabs}
-	portions = stock.portions_left() if settings().pos_profile else {}
+	# Read before the menu, so a change made meanwhile is noticed.
+	read_at = menu_revision()
 	linked, groups, slots = choices.dish_groups(), choices.addon_groups(), choices.combo_slots()
+	inside = {choice.dish for combo in slots.values() for slot in combo for choice in slot["choices"]}
+	found = menu.rows()
+	dishes = [dish for dish in found if dish.on_menu or dish["item"] in inside]
+	tabs = menu.tabs({dish.group for dish in dishes if dish.on_menu})
+	shown = {tab["name"] for tab in tabs}
+	sold = set(menu.item_groups())
+	unpriced = sum(1 for dish in found if not dish.on_menu and dish.group in sold)
+	portions = stock.portions_left() if settings().pos_profile else {}
 	for dish in dishes:
 		# Still sent, because a combo may contain it.
-		dish.hidden = int(dish.group not in shown)
+		dish.hidden = int(not dish.pop("on_menu") or dish.group not in shown)
+		dish.pop("disabled")
 		dish.portions = portions.get(dish["item"])
 		dish.groups = [name for name in linked.get(dish["item"], []) if name in groups]
 	by_item = {dish["item"]: dish for dish in dishes}
@@ -112,7 +111,15 @@ def get_menu():
 			left = portions.get(addon.pop("item"))
 			qty = flt(addon.pop("qty"))
 			addon.portions = int(left / qty) if left is not None and qty else None
-	return {"tabs": tabs, "dishes": dishes, "addon_groups": groups, "policy": settings().stock_policy}
+	return {
+		"tabs": tabs,
+		"dishes": dishes,
+		"addon_groups": groups,
+		"policy": settings().stock_policy,
+		"unpriced": unpriced,
+		"price_list": menu.price_list(),
+		"revision": read_at,
+	}
 
 
 def fill_combo(combo, by_item):
@@ -138,7 +145,7 @@ def set_addon_available(addon, available):
 
 @api("toggle_availability", write=True)
 def set_available(item, available):
-	frappe.db.set_value("Resto Menu Item", item, "available", cint(available))
+	menu.set_available(item, available)
 	notify("menu")
 
 
@@ -147,4 +154,4 @@ def pulse():
 	"""A tiny check used when live updates are not reachable."""
 	if not capabilities():
 		raise frappe.PermissionError
-	return {"revision": revision(), "now": str(now_datetime())}
+	return {"revision": revision(), "menu": menu_revision(), "now": str(now_datetime())}

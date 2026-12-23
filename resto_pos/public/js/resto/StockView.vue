@@ -29,6 +29,7 @@
 			</table>
 		</div>
 		<div v-else class="menu-list boxed">
+			<p v-if="state.menu?.unpriced" class="hint">{{ state.menu.unpriced }} {{ state.menu.unpriced === 1 ? "item is" : "items are" }} not on the menu, because there is no selling price for {{ state.menu.unpriced === 1 ? "it" : "them" }}{{ state.menu.price_list ? ` in ${state.menu.price_list}` : "" }}. That is right for ingredients. To sell one, add an Item Price in ERPNext.</p>
 			<div v-for="dish in dishes" :key="dish.item" class="switch-row">
 				<span class="grow"><b>{{ dish.name }}</b><small>{{ dish.portions === null || dish.portions === undefined ? (dish.is_combo ? "Combo" : "No recipe") : `Stock for ${dish.portions}` }}</small></span>
 				<button class="switch" role="switch" :aria-checked="!!dish.available" :aria-label="`${dish.name} on the menu`" :disabled="!$can('toggle_availability')" @click="toggle(dish)"><i></i></button>

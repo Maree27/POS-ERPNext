@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.utils import cstr, flt
 
-from resto_pos import stock
+from resto_pos import menu, stock
 from resto_pos.recipes import recipes
 from resto_pos.utils import api, money, notify, profile
 
@@ -11,7 +11,7 @@ from resto_pos.utils import api, money, notify, profile
 def get_stock():
 	"""Every ingredient on the menu's recipes with what is left and what uses it."""
 	book = recipes()
-	names = {row.item: row.menu_name for row in frappe.get_all("Resto Menu Item", fields=["item", "menu_name"])}
+	names = {row["item"]: row.name for row in menu.rows() if row.on_menu}
 	used_in = {}
 	for dish, needs in book.items():
 		if dish not in names:

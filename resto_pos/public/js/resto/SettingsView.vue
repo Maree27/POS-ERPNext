@@ -49,11 +49,13 @@ export default {
 			].map((row) => ({ ...row, on: !!read(row.key, row.usual) })),
 			links: [
 				{ href: "/desk/pos-profile", icon: "cash", label: "POS Profile", hint: "Users, payment modes, price list, Item Groups, taxes" },
-				{ href: "/desk/resto-menu-item", icon: "orders", label: "Menu and prices", hint: "Dishes, combos, online prices, kitchen station" },
+				{ href: "/desk/item", icon: "orders", label: "Items", hint: "Every item with a selling price is on the menu" },
+				{ href: "/desk/item-price", icon: "cash", label: "Item prices", hint: "Selling price of each item" },
+				{ href: "/desk/resto-menu-item", icon: "orders", label: "Combos and dish extras", hint: "Add-ons, combos, online price. Other items need nothing here" },
 				{ href: "/desk/resto-add-on-group", icon: "plus", label: "Add-ons", hint: "Extras such as cheese, with price and stock" },
 				{ href: "/desk/bom", icon: "stock", label: "Recipes", hint: "BOM of each dish" },
 				{ href: "/desk/resto-settings", icon: "settings", label: "Rules", hint: "Timers, stock, service charge, receipt" },
-				{ href: "/desk/resto-kitchen-station", icon: "kitchen", label: "Kitchen stations", hint: "Own timer limits for each station" },
+				{ href: "/desk/resto-kitchen-station", icon: "kitchen", label: "Kitchen stations", hint: "Which Item Groups each one cooks, and its timers" },
 				{ href: "/desk/resto-online-channel", icon: "globe", label: "Online channels", hint: "Foodpanda, website, WhatsApp" },
 			],
 		};

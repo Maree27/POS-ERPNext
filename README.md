@@ -66,8 +66,8 @@ If you made the sample restaurant before add-ons and combos existed, add them wi
 1. Create a **POS Profile** with your company, warehouse, price list, walk-in customer and payment modes (Cash, Card). See "What the POS Profile controls".
 2. Open **Resto Settings** and choose that POS Profile. Set the kitchen timers, service charge and cashier discount limit.
 3. Create your **Item Groups** in ERPNext, such as Burgers and Drinks. They become the tabs on the order screen.
-4. For each dish, create an **Item** in its Item Group, with "Maintain Stock" off, and an **Item Price** in the price list of the POS Profile. If the dish uses stock, add a submitted, active default **BOM**.
-5. Add **Resto Kitchen Stations**, then a **Resto Menu Item** for each dish to choose its station.
+4. Your ERPNext **Items** are the menu. An Item shows on the order screen when "Allow Sales" is on and it has a selling **Item Price** in the price list of the POS Profile. Items without a price, such as ingredients, stay off. If a dish uses stock, turn off "Maintain Stock" and add a submitted, active default **BOM**. An Item that keeps stock and has no BOM, such as a bottled drink, is taken from stock itself.
+5. Open each **Resto Kitchen Station** and list the Item Groups it cooks, such as Drinks for the Bar. All other items go to the Usual Kitchen Station in Resto Settings.
 6. Open `/resto/layout` as a manager and draw the floor plan.
 7. Give each user one of the roles below.
 
@@ -78,7 +78,7 @@ If you made the sample restaurant before add-ons and combos existed, add them wi
 | Applicable for Users | Only these people can open the POS. If the list is empty, everyone with a restaurant role can. System Managers always can. |
 | Payment Methods | The payment buttons, and which one is chosen first |
 | Item Groups | Only these groups, and the groups below them, are sold. They set the order of the tabs. If the list is empty, every group with dishes is shown. |
-| Price List | Dish prices. A dish without an Item Price uses the Fallback Price on its Resto Menu Item. |
+| Price List | Dish prices. If it is empty, the one in Selling Settings is used. Without an Item Price, the POS uses the Fallback Price on the Resto Menu Item, then the Standard Selling Rate of the Item. An Item with none of these is not on the menu. |
 | Allow User to Edit Discount | Must be on for anyone to give a discount. Roles still decide who, and how much. |
 | Disable Rounded Total | Switches off the rounding set in Resto Settings |
 | Print Receipt on Order Complete | Printing a receipt after payment is on, unless a device switched it off |
@@ -87,12 +87,18 @@ If you made the sample restaurant before add-ons and combos existed, add them wi
 
 The list of users decides who gets in. The role decides what they may do. When the list is in use, giving someone a role under Settings, Staff also adds them to it.
 
+### When you need a Resto Menu Item
+
+Only for something ERPNext has no field for: add-ons, a combo, an online price, a shorter name, or a station that differs from the rest of the Item Group. Every other Item works without one.
+
+If items you do not sell in the restaurant show up, list the right Item Groups on the POS Profile, or turn off "Allow Sales" on the Item.
+
 ### Add-ons
 
 1. Create a **Resto Add-on Group**, such as Burger Extras, and list its add-ons with their prices.
 2. To take an add-on from stock, choose an item and how much one portion uses. The item can be an ingredient, or a prepared item with its own BOM.
 3. "Must Choose at Least" makes the group required. "Can Choose at Most" limits it. Set both to 1 for a choice such as spice level.
-4. Open each dish in **Resto Menu Item** and add the group under Add-on Groups.
+4. Create a **Resto Menu Item** for the dish, or open the one it has, and add the group under Add-on Groups.
 
 ### Combos
 

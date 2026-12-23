@@ -1,13 +1,21 @@
-"""What ERPNext says about the menu: Item Groups, and prices from the POS Profile's price list."""
+"""The menu, read from ERPNext.
+
+Every Item that ERPNext may sell and that has a selling price is a dish. Its Item Group is the tab,
+and also says which kitchen station cooks it. A Resto Menu Item is only needed for what ERPNext has
+no place for: add-ons, combos, an online price, another name or station, or "sold out".
+"""
 
 import frappe
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 
 from resto_pos.permissions import pos_profile
 from resto_pos.utils import notify, settings
 
 # Item Groups have no colour in ERPNext, so the tabs take these in turn.
 TINTS = ("#C2452D", "#F2A900", "#E4572E", "#2E7D5B", "#B8860B", "#2A7DA8", "#B0467A", "#5B6ABF")
+
+# Dishes without a place of their own come after those that have one.
+LAST = 9999
 
 
 def item_groups():
@@ -30,6 +38,78 @@ def item_groups():
 	return list(dict.fromkeys(result))
 
 
+def price_list():
+	"""The selling price list of the POS Profile, or else the one in Selling Settings, as in ERPNext."""
+	pos = pos_profile()
+	return (pos and pos.selling_price_list) or frappe.db.get_single_value("Selling Settings", "selling_price_list")
+
+
+def rows(items=None):
+	"""Every Item that could be a dish, with its price. `on_menu` says whether the POS sells it.
+
+	With `items`, only those are read, disabled ones included.
+	"""
+	if items is not None and not items:
+		return []
+	found = frappe.db.sql(
+		f"""select i.name as item, coalesce(nullif(m.menu_name, ''), i.item_name) as name, i.item_group as `group`,
+			i.disabled, m.name is not null as listed, m.station, m.online_price, m.description,
+			coalesce(nullif(m.price, 0), i.standard_rate, 0) as price,
+			coalesce(m.available, 1) as available, coalesce(m.is_combo, 0) as is_combo,
+			coalesce(nullif(m.image, ''), i.image) as image
+		from `tabItem` i left join `tabResto Menu Item` m on m.item = i.name
+		where {"i.name in %(items)s" if items is not None else "i.disabled = 0"}
+			and (m.name is not null or (i.is_sales_item = 1 and i.has_variants = 0 and i.is_fixed_asset = 0)
+				or i.name in (select c.dish from `tabResto Combo Item` c))
+		order by coalesce(m.sort_order, {LAST}), name""",
+		{"items": tuple(items or ())},
+		as_dict=True,
+	)
+	prices = list_prices([row["item"] for row in found])
+	for row in found:
+		row.price = prices.get(row["item"], flt(row.price))
+		# Without a price it would be sold for nothing. Someone who lists it by hand may want that.
+		row.on_menu = bool(row.pop("listed") or row.price > 0)
+	fill_stations(found)
+	return found
+
+
+def fill_stations(dishes):
+	"""Give every dish without its own station the one that cooks its Item Group."""
+	open_rows = [dish for dish in dishes if not dish.station and not dish.is_combo]
+	if not open_rows:
+		return
+	names = frappe.get_all("Resto Kitchen Station", order_by="idx asc, creation asc", pluck="name")
+	usual = settings().default_station or (names[0] if names else None)
+	cooks = {
+		row.item_group: row.parent
+		for row in frappe.get_all(
+			"POS Item Group", {"parenttype": "Resto Kitchen Station"}, ["parent", "item_group"], order_by="creation desc"
+		)
+	}
+	above = (
+		dict(frappe.get_all("Item Group", fields=["name", "parent_item_group"], as_list=True)) if cooks else {}
+	)
+	for dish in open_rows:
+		# The nearest group counts, so Drinks can go to the Bar while Hot Drinks go to the Kitchen.
+		group = dish.group
+		while group and group not in cooks:
+			group = above.get(group)
+		dish.station = cooks.get(group) or usual
+
+
+def set_available(item, available):
+	"""Mark a dish as sold out or back in stock, also one that has no Resto Menu Item yet."""
+	if not frappe.db.exists("Resto Menu Item", item):
+		doc = frappe.get_doc({"doctype": "Resto Menu Item", "item": item, "sort_order": LAST})
+		try:
+			doc.insert(ignore_permissions=True, ignore_if_duplicate=True)
+		except frappe.UniqueValidationError:
+			# Another device did the same at this moment.
+			pass
+	frappe.db.set_value("Resto Menu Item", item, "available", cint(available))
+
+
 def tabs(used):
 	"""The groups in `used` as tabs with a colour."""
 	shown = [name for name in item_groups() if name in used]
@@ -38,10 +118,10 @@ def tabs(used):
 
 def list_prices(items):
 	"""{item: price} from the selling price list of the POS Profile, for items that have one today."""
-	pos = pos_profile()
-	if not items or not pos or not pos.selling_price_list:
+	source = price_list()
+	if not items or not source:
 		return {}
-	rows = frappe.db.sql(
+	found = frappe.db.sql(
 		"""select p.item_code, p.price_list_rate
 		from `tabItem Price` p join `tabItem` i on i.name = p.item_code
 		where p.price_list = %(price_list)s and p.item_code in %(items)s and p.selling = 1
@@ -50,25 +130,17 @@ def list_prices(items):
 			and (p.valid_from is null or p.valid_from <= %(today)s)
 			and (p.valid_upto is null or p.valid_upto >= %(today)s)
 		order by coalesce(p.valid_from, '1900-01-01'), p.modified""",
-		{"price_list": pos.selling_price_list, "items": tuple(items), "today": nowdate()},
+		{"price_list": source, "items": tuple(items), "today": nowdate()},
 	)
 	# The newest price comes last and wins.
-	return {item: flt(rate) for item, rate in rows}
-
-
-def use_list_prices(dishes):
-	"""Put the price list over the fallback price kept on each dish."""
-	prices = list_prices([dish["item"] for dish in dishes])
-	for dish in dishes:
-		dish["price"] = prices.get(dish["item"], flt(dish["price"]))
+	return {item: flt(rate) for item, rate in found}
 
 
 # Hooks, so a change in ERPNext reaches every open screen
 
 
 def item_changed(doc, method=None):
-	if frappe.db.exists("Resto Menu Item", doc.get("item_code") or doc.name):
-		notify("menu")
+	notify("menu")
 
 
 def group_changed(doc, method=None):

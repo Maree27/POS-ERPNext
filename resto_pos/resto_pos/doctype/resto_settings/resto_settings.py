@@ -4,6 +4,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt
 
 from resto_pos.recipes import clear_cache
+from resto_pos.utils import notify
 
 
 class RestoSettings(Document):
@@ -33,3 +34,4 @@ class RestoSettings(Document):
 
 	def on_update(self):
 		clear_cache()
+		notify("menu")

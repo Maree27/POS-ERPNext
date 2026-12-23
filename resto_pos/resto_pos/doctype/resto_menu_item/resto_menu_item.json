@@ -51,8 +51,8 @@
    "in_standard_filter": 1,
    "label": "Kitchen Station",
    "options": "Resto Kitchen Station",
-   "mandatory_depends_on": "eval:!doc.is_combo",
-   "depends_on": "eval:!doc.is_combo"
+   "depends_on": "eval:!doc.is_combo",
+   "description": "Blank uses the station that cooks its Item Group."
   },
   {
    "fieldname": "column_break_1",
@@ -63,7 +63,7 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Fallback Price",
-   "description": "Used when the item has no price in the POS Profile's price list."
+   "description": "Only used when the item has no price in the POS Profile's price list."
   },
   {
    "description": "Used for online orders when set.",
@@ -152,7 +152,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 14:00:00.000000",
+ "modified": "2026-12-23 19:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Menu Item",
@@ -223,5 +223,6 @@
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
- "title_field": "menu_name"
+ "title_field": "menu_name",
+ "description": "Only for add-ons, combos, an online price or another station. ERPNext Items with a selling price are on the menu without it."
 }

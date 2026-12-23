@@ -16,8 +16,6 @@ class RestoMenuItem(Document):
 			self.validate_combo()
 		else:
 			self.combo_items = []
-			if not self.station:
-				frappe.throw(_("Choose the kitchen station that cooks {0}.").format(self.menu_name or self.item))
 		if self.bom:
 			bom = frappe.db.get_value("BOM", self.bom, ["item", "docstatus"], as_dict=True)
 			if bom.item != self.item or bom.docstatus != 1:

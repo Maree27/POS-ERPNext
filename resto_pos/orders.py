@@ -5,7 +5,8 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
 
 from resto_pos import choices, stock
-from resto_pos.menu import item_groups, use_list_prices
+from resto_pos.menu import item_groups
+from resto_pos.menu import rows as menu_rows
 from resto_pos.recipes import stock_line
 from resto_pos.utils import business_date, lock, money, next_name, notify, settings
 
@@ -138,22 +139,10 @@ def party_letters():
 
 def load_dishes(codes):
 	"""{item: menu row} for the dishes asked for and every dish inside their combos."""
-
-	def fetch(items):
-		return {
-			row.item: row
-			for row in frappe.get_all(
-				"Resto Menu Item",
-				filters={"item": ["in", list(items) or [""]]},
-				fields=["item", "menu_name", "station", "price", "online_price", "available", "is_combo"],
-			)
-		}
-
-	menu = fetch(codes)
+	menu = {row["item"]: row for row in menu_rows(codes) if row.on_menu}
 	slots = choices.combo_slots([row.item for row in menu.values() if row.is_combo])
 	inside = {choice.dish for combo in slots.values() for slot in combo for choice in slot["choices"]}
-	menu.update(fetch(inside - set(menu)))
-	use_list_prices(menu.values())
+	menu.update({row["item"]: row for row in menu_rows(inside - set(menu))})
 	linked = choices.dish_groups(menu)
 	groups = choices.addon_groups({name for names in linked.values() for name in names}) if linked else {}
 	for row in menu.values():
@@ -176,13 +165,13 @@ def add_lines(order, lines, offline=False):
 	added = []
 	for line in lines:
 		dish = menu.get(line.get("item"))
-		if not dish:
+		if not dish or not dish.on_menu:
 			frappe.throw(_("{0} is not on the menu.").format(line.get("item")))
 		if not offline:
 			check_available(dish)
 		qty = flt(line.get("qty"))
 		if qty != cint(qty) or not 1 <= qty <= MAX_QTY:
-			frappe.throw(_("Enter a whole quantity for {0}.").format(dish.menu_name))
+			frappe.throw(_("Enter a whole quantity for {0}.").format(dish.name))
 		rate = flt(dish.online_price) if online and flt(dish.online_price) else flt(dish.price)
 		shared = {
 			"seat": max(0, cint(line.get("seat"))),
@@ -191,7 +180,8 @@ def add_lines(order, lines, offline=False):
 		}
 		note = clean_note(line.get("notes"))
 		if not dish.is_combo:
-			addons = choices.pick_addons(dish.menu_name, dish.groups, line.get("addons"), online)
+			check_station(dish)
+			addons = choices.pick_addons(dish.name, dish.groups, line.get("addons"), online)
 			added.append(
 				order.append(
 					"items",
@@ -209,11 +199,12 @@ def add_lines(order, lines, offline=False):
 
 		key = frappe.generate_hash(length=12)
 		parts = []
-		for choice, pick in choices.pick_parts(dish.menu_name, dish.slots, line.get("parts")):
+		for choice, pick in choices.pick_parts(dish.name, dish.slots, line.get("parts")):
 			inner = menu[choice.dish]
+			check_station(inner)
 			if not offline:
 				check_available(inner)
-			addons = choices.pick_addons(inner.menu_name, inner.groups, pick.get("addons"), online)
+			addons = choices.pick_addons(inner.name, inner.groups, pick.get("addons"), online)
 			rate += flt(choice.extra_price) + choices.price_of(addons) * cint(choice.qty)
 			# Every dish has its own note. A note on the combo as a whole goes to all of them.
 			own = clean_note(pick["notes"]) if "notes" in pick else note
@@ -233,24 +224,28 @@ def clean_note(text):
 
 def check_groups(dishes):
 	"""The POS Profile can limit which Item Groups are sold."""
-	groups = dict(
-		frappe.get_all("Item", {"name": ["in", [dish.item for dish in dishes] or [""]]}, ["name", "item_group"], as_list=True)
-	)
 	allowed = set(item_groups())
 	for dish in dishes:
-		if groups.get(dish.item) not in allowed:
-			frappe.throw(_("{0} is in an Item Group that this POS Profile does not sell.").format(dish.menu_name))
+		if dish.group not in allowed:
+			frappe.throw(_("{0} is in an Item Group that this POS Profile does not sell.").format(dish.name))
 
 
 def check_available(dish):
+	if dish.disabled:
+		frappe.throw(_("{0} is not sold any more.").format(dish.name))
 	if not dish.available:
-		frappe.throw(_("{0} is sold out.").format(dish.menu_name), title=_("Sold Out"))
+		frappe.throw(_("{0} is sold out.").format(dish.name), title=_("Sold Out"))
+
+
+def check_station(dish):
+	if not dish.station:
+		frappe.throw(_("Add a Resto Kitchen Station first, so the kitchen gets {0}.").format(dish.name))
 
 
 def dish_values(dish, addons=None):
 	return {
 		"item": dish.item,
-		"item_name": dish.menu_name,
+		"item_name": dish.name,
 		"station": dish.station,
 		"addons": choices.pack(addons),
 	}

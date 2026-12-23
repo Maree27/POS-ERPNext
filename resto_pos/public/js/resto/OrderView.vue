@@ -1,6 +1,6 @@
 <template>
 	<div class="page order" :class="{ 'ticket-open': ticketOpen }">
-		<section class="menu">
+		<section class="menu" @scroll.passive="more">
 			<header class="bar">
 				<button class="icon-btn" aria-label="Back" @click="leave"><Icon name="back" /></button>
 				<h1>{{ heading }}</h1>
@@ -15,11 +15,11 @@
 			<div v-if="!state.menu" class="skeleton-grid"><i v-for="n in 12" :key="n"></i></div>
 			<div v-else-if="!dishes.length" class="empty">
 				<h2>{{ search ? "No dish matches" : "The menu is empty" }}</h2>
-				<p>{{ search ? `Nothing called “${search}”. Check the spelling or clear the search.` : "Add dishes under Resto Menu Item in ERPNext." }}</p>
+				<p>{{ search ? `Nothing called “${search}”. Check the spelling or clear the search.` : `Items show here once they have a selling price in ERPNext, in the price list ${state.menu.price_list || "of the POS Profile"}.` }}</p>
 				<button v-if="search" class="btn" @click="search = ''">Clear search</button>
 			</div>
 			<div v-else class="dishes">
-				<button v-for="dish in dishes" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="tapDish(dish)">
+				<button v-for="dish in dishes.slice(0, limit)" :key="dish.item" class="dish" :disabled="soldOut(dish) || !canOrder" @click="tapDish(dish)">
 					<DishArt :name="dish.name" :group="dish.group" :image="dish.image" :color="tint(dish.group)" />
 					<span v-if="inCart(dish.item)" class="count">{{ inCart(dish.item) }}</span>
 					<span v-if="soldOut(dish)" class="flag bad">Sold out</span>
@@ -219,6 +219,8 @@ import NoteField from "./NoteField.vue";
 import OfflinePay from "./OfflinePay.vue";
 import ReasonForm from "./ReasonForm.vue";
 
+// Dishes drawn at first, and added each time the list is scrolled to its end.
+const BATCH = 120;
 const LABEL = { New: "Held", Sent: "Sent", Preparing: "Cooking", Ready: "Ready", Served: "Served", Cancelled: "Cancelled" };
 const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
@@ -236,6 +238,7 @@ export default {
 			cart: [],
 			search: "",
 			group: "",
+			limit: BATCH,
 			person: 0,
 			extraPeople: 0,
 			picking: null, // {dish, line} while the dish sheet is open
@@ -334,6 +337,8 @@ export default {
 		},
 	},
 	watch: {
+		group: "fromTop",
+		search: "fromTop",
 		sheet(value) {
 			if (value === "guest") {
 				this.guest = { ...this.info };
@@ -360,6 +365,12 @@ export default {
 		this.stopSent?.();
 	},
 	methods: {
+		fromTop() {
+			this.limit = BATCH;
+		},
+		more({ target }) {
+			if (this.limit < this.dishes.length && target.scrollTop + target.clientHeight * 2 > target.scrollHeight) this.limit += BATCH;
+		},
 		async load() {
 			if (this.id === "new" || this.busy) return;
 			if (this.id.startsWith("local-")) return this.loadLocal();

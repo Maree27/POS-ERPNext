@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, now_datetime
 
 from resto_pos import orders
+from resto_pos.menu import set_available
 from resto_pos.utils import lock, notify
 
 NEXT = {"New": "Preparing", "Preparing": "Ready", "Ready": "Served"}
@@ -119,7 +120,7 @@ def reject(ticket_name, lines, reason, sold_out=False):
 	save_ticket(ticket)
 	if sold_out:
 		for item in {line.item for line in turned_down}:
-			frappe.db.set_value("Resto Menu Item", item, "available", 0)
+			set_available(item, 0)
 		notify("menu")
 	notify(
 		"rejected",

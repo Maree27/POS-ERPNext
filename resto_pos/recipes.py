@@ -14,22 +14,22 @@ def clear_cache(doc=None, method=None):
 
 
 def recipes():
-	"""{item: {ingredient: quantity for one portion}} for every dish and every add-on with stock."""
+	"""{item: {ingredient: quantity for one portion}} for every Item that may be sold and every add-on with stock."""
 	return frappe.cache.get_value(CACHE_KEY, build)
 
 
 def build():
 	menu = frappe.db.sql(
 		"""
-		select m.item, coalesce(nullif(m.bom, ''), i.default_bom) as bom, i.is_stock_item
-		from `tabResto Menu Item` m
-		join `tabItem` i on i.name = m.item
-		where m.is_combo = 0
-		union
-		select i.name, i.default_bom, i.is_stock_item
+		select i.name as item, coalesce(nullif(m.bom, ''), i.default_bom) as bom, i.is_stock_item
 		from `tabItem` i
-		where i.name in (select a.item from `tabResto Add-on` a where a.item is not null)
-			and i.name not in (select m.item from `tabResto Menu Item` m where m.is_combo = 0)
+		left join `tabResto Menu Item` m on m.item = i.name
+		where coalesce(m.is_combo, 0) = 0 and (
+			m.name is not null
+			or (i.is_sales_item = 1 and i.has_variants = 0 and i.is_fixed_asset = 0)
+			or i.name in (select a.item from `tabResto Add-on` a where a.item is not null)
+			or i.name in (select c.dish from `tabResto Combo Item` c)
+		)
 		""",
 		as_dict=True,
 	)
