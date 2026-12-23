@@ -63,3 +63,17 @@ self.addEventListener("fetch", (event) => {
 		event.respondWith(caches.open(ASSETS).then(async (cache) => (await cache.match(request, { ignoreVary: true })) || fetch(request)));
 	} else if (request.destination === "image" && url.pathname.startsWith("/files/")) event.respondWith(picture(request));
 });
+
+// A tap on "ready to serve" opens that order
+self.addEventListener("notificationclick", (event) => {
+	event.notification.close();
+	const path = event.notification.data?.path || PAGE;
+	event.waitUntil(
+		self.clients.matchAll({ type: "window" }).then((pages) => {
+			const page = pages.find((row) => new URL(row.url).pathname.startsWith(PAGE));
+			if (!page) return self.clients.openWindow(path);
+			page.postMessage({ type: "open", path });
+			return page.focus();
+		})
+	);
+});

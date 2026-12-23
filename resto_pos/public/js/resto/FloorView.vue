@@ -117,7 +117,7 @@ export default {
 		},
 		/** Orders taken here that the server does not know yet. */
 		waiting() {
-			return localOrders().map((order) => ({ ...order, total: order.totals.total, waiting_seconds: order.status === "In Kitchen" ? 0 : null }));
+			return localOrders().map((order) => ({ ...order, total: order.totals.total, waiting_seconds: null }));
 		},
 		visible() {
 			return this.tables.filter((row) => row.floor === this.floor);

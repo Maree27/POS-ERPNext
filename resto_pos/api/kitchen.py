@@ -28,9 +28,11 @@ def get_board(station=None):
 	)
 	by_name = {ticket.name: ticket for ticket in tickets}
 	for ticket in tickets:
-		ticket.age = seconds_since(ticket.sent_at, now)
+		# The timer runs from the moment the kitchen accepts. Before that there is only the waiting time.
+		ticket.waited = seconds_since(ticket.sent_at, now)
+		ticket.age = seconds_since(ticket.started_at, now)
 		# A finished ticket keeps the time it took, so its colour stops changing.
-		ticket.took = seconds_since(ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
+		ticket.took = seconds_since(ticket.started_at or ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
 		ticket.sent_at = ticket.sent_at.strftime("%H:%M")
 		ticket.promised_at = ticket.promised_at.strftime("%H:%M") if ticket.promised_at else None
 		ticket.pop("started_at")
@@ -72,6 +74,9 @@ def serve_ticket(ticket):
 @api("run_kitchen", write=True)
 def mark_line(ticket, line, done=1):
 	document = kitchen.mark_line(ticket, line, cint(done))
-	if document.status in ("New", "Preparing") and all(row.done or row.cancelled for row in document.items):
+	if document.status == "New" and cint(done):
+		# Work has begun, so the ticket counts as accepted.
+		document = kitchen.set_status(ticket, "Preparing")
+	if document.status == "Preparing" and all(row.done or row.cancelled for row in document.items):
 		document = kitchen.set_status(ticket, "Ready")
 	return {"status": document.status}

@@ -197,8 +197,8 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
 			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
 			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.delivery_charge,
-			(select min(k.sent_at) from `tabResto KOT` k where k.resto_order = o.name
-				and k.kot_type = 'New' and k.status in ('New', 'Preparing')) as waiting_since,
+			(select min(k.started_at) from `tabResto KOT` k where k.resto_order = o.name
+				and k.kot_type = 'New' and k.status = 'Preparing') as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i
 				where i.parent = o.name and i.kitchen_status != 'Cancelled' and i.is_part = 0) as dishes
 		from `tabResto Order` o where {where}

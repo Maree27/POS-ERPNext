@@ -10,7 +10,9 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 - **Add-ons:** extras such as extra cheese, or a required choice such as spice level. Each one has its own price and can use stock.
 - **Combos:** meal deals at one price, with choices for the guest. A burger can be turned into its meal with one tap. Each dish goes to its own kitchen station and uses its own recipe.
 - **Kitchen notes:** a note on every dish, typed or picked from quick notes, also on each dish inside a combo. It can change until the kitchen accepts the dish, and it shows on the kitchen screen and the printed ticket. Edit the quick notes in Resto Settings.
-- **Kitchen (KOT):** one board per station with a running timer that turns green, yellow and red. Limits are set per station. The kitchen accepts a ticket, or rejects dishes with a reason that the captain sees at once.
+- **Kitchen (KOT):** one board per station. The kitchen accepts a ticket, or rejects dishes with a reason that the captain sees at once. The timer starts when the kitchen accepts, and turns green, yellow and red. Limits are set per station.
+- **Ready alerts:** when food is ready to serve, the chosen roles get a message with a sound. Captains get it from the start. Tick other roles under Settings > Permissions.
+- **Excel upload:** dishes, prices, add-ons and combos in one file, with a check before anything is saved.
 - **Billing:** one bill, by person, by dish or evenly. Any bill can be paid partly in cash and partly by card.
 - **Recipe stock:** a dish with a BOM uses up its ingredients. A cheeseburger takes a bun, a patty and cheese out of stock.
 - **Shifts:** opening cash, cash in and out, a note and coin count at closing, a printed shift report and supervisor approval.
@@ -49,7 +51,15 @@ bench build --app resto_pos
 bench restart
 ```
 
-### Sample restaurant
+### Sample data for testing
+
+In the POS, a manager opens Settings and chooses **Load sample data**. It adds a fine dining restaurant: 32 dishes, 3 combos, add-ons, 17 tables, bookings for today and tomorrow, open orders and two weeks of sales. **Remove sample data** takes it out again, with every test order made on it. It never loads by itself.
+
+Sample sales make no Sales Invoices and no stock entries, and the sample dishes have no recipes. If you sell a sample dish yourself, that is a real sale: it makes a Sales Invoice, and that order stays when you remove the sample data.
+
+Both the sample data and the Excel upload run as background jobs, so the bench needs a running worker for the `long` queue.
+
+### Sample restaurant from the command line
 
 On a test site, this adds tables, a menu, recipes, stock and one user per role:
 
@@ -92,6 +102,16 @@ The list of users decides who gets in. The role decides what they may do. When t
 Only for something ERPNext has no field for: add-ons, a combo, an online price, a shorter name, or a station that differs from the rest of the Item Group. Every other Item works without one.
 
 If items you do not sell in the restaurant show up, list the right Item Groups on the POS Profile, or turn off "Allow Sales" on the Item.
+
+### Upload the menu from Excel
+
+Open Settings > **Upload menu from Excel** in the POS, or the button on the Resto Menu Item list. Download the empty file, a filled example, or your menu of today. The file has three sheets:
+
+- **Menu:** one row for each dish. It becomes an ERPNext Item with an Item Price in the price list of the POS Profile.
+- **Add-ons:** the add-on groups, with prices and the stock each add-on uses.
+- **Combos:** one row for each dish in a combo. Rows with the same part are choices for the guest.
+
+The POS shows what is new, what changes and which rows have a mistake. Nothing is saved until you confirm. An empty cell keeps the value ERPNext has, and a dash clears it. A dish that is not in the file stays as it is. An add-on group or combo in the file replaces the old one, so list all its rows. One sheet holds up to 5,000 rows.
 
 ### Add-ons
 

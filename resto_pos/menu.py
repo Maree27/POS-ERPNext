@@ -14,6 +14,13 @@ from resto_pos.utils import notify, settings
 # Item Groups have no colour in ERPNext, so the tabs take these in turn.
 TINTS = ("#C2452D", "#F2A900", "#E4572E", "#2E7D5B", "#B8860B", "#2A7DA8", "#B0467A", "#5B6ABF")
 
+# Which Item Prices count today (p is the Item Price, i its Item). In this order the last one wins.
+PRICE_NOW = """p.selling = 1 and coalesce(p.customer, '') = '' and coalesce(p.batch_no, '') = ''
+	and coalesce(p.uom, '') in ('', i.stock_uom) and coalesce(p.packing_unit, 0) <= 1
+	and (p.valid_from is null or p.valid_from <= %(today)s)
+	and (p.valid_upto is null or p.valid_upto >= %(today)s)"""
+PRICE_ORDER = "coalesce(p.valid_from, '1900-01-01'), p.modified"
+
 # Dishes without a place of their own come after those that have one.
 LAST = 9999
 
@@ -122,14 +129,10 @@ def list_prices(items):
 	if not items or not source:
 		return {}
 	found = frappe.db.sql(
-		"""select p.item_code, p.price_list_rate
+		f"""select p.item_code, p.price_list_rate
 		from `tabItem Price` p join `tabItem` i on i.name = p.item_code
-		where p.price_list = %(price_list)s and p.item_code in %(items)s and p.selling = 1
-			and coalesce(p.customer, '') = '' and coalesce(p.batch_no, '') = ''
-			and coalesce(p.uom, '') in ('', i.stock_uom) and coalesce(p.packing_unit, 0) <= 1
-			and (p.valid_from is null or p.valid_from <= %(today)s)
-			and (p.valid_upto is null or p.valid_upto >= %(today)s)
-		order by coalesce(p.valid_from, '1900-01-01'), p.modified""",
+		where p.price_list = %(price_list)s and p.item_code in %(items)s and {PRICE_NOW}
+		order by {PRICE_ORDER}""",
 		{"price_list": source, "items": tuple(items), "today": nowdate()},
 	)
 	# The newest price comes last and wins.

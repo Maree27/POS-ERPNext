@@ -46,13 +46,13 @@
 		</Sheet>
 
 		<div class="toasts" aria-live="polite">
-			<button v-for="row in state.toasts" :key="row.id" class="toast" :class="row.tone" @click="dismiss(row.id)">{{ row.text }}</button>
+			<button v-for="row in state.toasts" :key="row.id" class="toast" :class="[row.tone, { ready: row.ready }]" @click="tapToast(row)">{{ row.text }}</button>
 		</div>
 	</div>
 </template>
 
 <script>
-import { boot, can, dismiss, go, money, setTheme, startLive, state } from "./store";
+import { boot, can, go, money, setTheme, startLive, state, tapToast } from "./store";
 import { discard, outbox, retry, startOffline } from "./offline";
 import CashView from "./CashView.vue";
 import FloorView from "./FloorView.vue";
@@ -66,6 +66,7 @@ import ReservationsView from "./ReservationsView.vue";
 import SettingsView from "./SettingsView.vue";
 import StaffView from "./StaffView.vue";
 import StockView from "./StockView.vue";
+import UploadView from "./UploadView.vue";
 
 const SCREENS = {
 	floor: { component: FloorView, icon: "floor", label: "Tables", needs: "view_floor" },
@@ -80,6 +81,7 @@ const SCREENS = {
 	layout: { component: LayoutView, needs: "edit_layout", parent: "settings" },
 	staff: { component: StaffView, needs: "manage_staff", parent: "settings" },
 	permissions: { component: PermissionsView, needs: "edit_settings", parent: "settings" },
+	upload: { component: UploadView, needs: "edit_settings", parent: "settings" },
 };
 const KIND = { submit: "Order", pay: "Payment", finish: "Handed over" };
 
@@ -135,7 +137,7 @@ export default {
 		}
 	},
 	methods: {
-		dismiss,
+		tapToast,
 		retry,
 		about(row) {
 			const { ref, details, lines, payments } = row.shown;

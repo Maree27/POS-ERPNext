@@ -352,7 +352,9 @@ def settle(order, bill, now):
 				"cashier": frappe.session.user,
 				"paid_at": now,
 				"business_date": business_date(now),
-				"invoice_status": "Pending" if flt(bill.total) or flt(bill.subtotal) else "Not Required",
+				"invoice_status": "Not Required"
+				if frappe.flags.resto_sample or not (flt(bill.total) or flt(bill.subtotal))
+				else "Pending",
 			}
 		)
 		if settings().deduct_on == "Payment":

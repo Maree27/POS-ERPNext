@@ -107,6 +107,8 @@ def day_bounds(start, end):
 
 def notify(kind, **data):
 	"""Tell every open screen that something changed. Sent only once the change is committed."""
+	if frappe.flags.resto_quiet:
+		return
 
 	def publish():
 		revision = bump_revision()
@@ -117,6 +119,24 @@ def notify(kind, **data):
 		)
 
 	frappe.db.after_commit.add(publish)
+
+
+@contextmanager
+def quiet(*kinds):
+	"""Hold back the news of many small changes, and send `kinds` once at the end."""
+	frappe.flags.resto_quiet = True
+	try:
+		yield
+	finally:
+		frappe.flags.resto_quiet = False
+		for kind in kinds:
+			notify(kind)
+
+
+def commit():
+	"""Keep what a long job has done so far. Tests stay in their one transaction."""
+	if not frappe.in_test:
+		frappe.db.commit()  # nosemgrep: long jobs must not hold locks or lose finished rows
 
 
 def _revision_key():

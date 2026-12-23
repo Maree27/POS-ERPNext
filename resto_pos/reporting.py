@@ -202,7 +202,7 @@ def kitchen_speed(values):
 			sum(t.minutes >= t.warn and t.minutes < t.late) as slow,
 			sum(t.minutes >= t.late) as late
 		from (
-			select k.station, timestampdiff(second, k.sent_at, k.ready_at) / 60 as minutes,
+			select k.station, timestampdiff(second, coalesce(k.started_at, k.sent_at), k.ready_at) / 60 as minutes,
 				coalesce(nullif(s.warn_minutes, 0), %(warn)s) as warn,
 				coalesce(nullif(s.late_minutes, 0), %(late)s) as late
 			from `tabResto KOT` k left join `tabResto Kitchen Station` s on s.name = k.station

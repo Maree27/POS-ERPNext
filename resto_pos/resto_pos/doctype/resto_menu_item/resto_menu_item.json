@@ -152,7 +152,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-23 19:30:00.000000",
+ "modified": "2026-12-23 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Menu Item",
@@ -170,7 +170,8 @@
    "role": "System Manager",
    "select": 1,
    "share": 1,
-   "write": 1
+   "write": 1,
+   "import": 1
   },
   {
    "create": 1,
@@ -183,7 +184,8 @@
    "role": "Resto Manager",
    "select": 1,
    "share": 1,
-   "write": 1
+   "write": 1,
+   "import": 1
   },
   {
    "export": 0,
@@ -224,5 +226,6 @@
  "sort_order": "DESC",
  "states": [],
  "title_field": "menu_name",
- "description": "Only for add-ons, combos, an online price or another station. ERPNext Items with a selling price are on the menu without it."
+ "description": "Only for add-ons, combos, an online price or another station. ERPNext Items with a selling price are on the menu without it.",
+ "allow_import": 1
 }

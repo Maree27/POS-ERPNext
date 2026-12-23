@@ -17,10 +17,12 @@
 			<section v-if="$can('edit_settings')" class="panel">
 				<h2>Restaurant</h2>
 				<div class="menu-list">
+					<button @click="go('upload')"><Icon name="orders" /><span class="grow"><b>Upload menu from Excel</b><small>Dishes, prices, add-ons and combos in one file</small></span></button>
 					<button @click="go('layout')"><Icon name="floor" /><span class="grow"><b>Floor plan</b><small>Draw tables, shapes and seats</small></span></button>
 					<a v-for="row in links" :key="row.href" :href="row.href" target="_blank" rel="noopener"><Icon :name="row.icon" /><span class="grow"><b>{{ row.label }}</b><small>{{ row.hint }}</small></span></a>
 				</div>
 			</section>
+			<SampleData v-if="$can('edit_settings') && boot.ready" />
 			<section class="panel">
 				<h2>{{ boot.user.full_name }}</h2>
 				<p class="muted">{{ boot.user.name }}</p>
@@ -34,10 +36,13 @@
 </template>
 
 <script>
-import { boot, go, read, setTheme, state, toast, write } from "./store";
+import { boot, can, go, read, setTheme, state, toast, write } from "./store";
+import { askToNotify, canNotify, chime } from "./alerts";
 import { forgetDevice, outbox } from "./offline";
+import SampleData from "./SampleData.vue";
 
 export default {
+	components: { SampleData },
 	data() {
 		return {
 			boot,
@@ -46,6 +51,12 @@ export default {
 			prints: [
 				{ key: "print-kot", label: "Print kitchen tickets when sending", hint: "For kitchens without a screen" },
 				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper", usual: !!boot.print_receipt },
+				...(can("ready_alert")
+					? [
+							{ key: "ready-sound", label: "Sound when food is ready", hint: "With the alert on the screen", usual: true },
+							...(canNotify() ? [{ key: "ready-outside", label: "Ready alerts outside the POS", hint: "Also while another app is in front. The POS has to stay open", usual: false }] : []),
+						]
+					: []),
 			].map((row) => ({ ...row, on: !!read(row.key, row.usual) })),
 			links: [
 				{ href: "/desk/pos-profile", icon: "cash", label: "POS Profile", hint: "Users, payment modes, price list, Item Groups, taxes" },
@@ -63,8 +74,10 @@ export default {
 	methods: {
 		go,
 		setTheme,
-		flip(row) {
+		async flip(row) {
+			if (row.key === "ready-outside" && !row.on && !(await askToNotify())) return toast("Allow notifications for this site in the browser first.", "bad", 6000);
 			row.on = !row.on;
+			if (row.key === "ready-sound" && row.on) chime();
 			write(row.key, row.on);
 		},
 		async logout() {

@@ -1,9 +1,11 @@
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import add_to_date, cint, flt
 
 from resto_pos import billing, choices, menu, stock
-from resto_pos.permissions import MANAGER, capabilities
+from resto_pos.permissions import MANAGER, can, capabilities
 from resto_pos.utils import api, menu_revision, notify, now_datetime, revision, settings
+
+READY_MINUTES = 15
 
 
 def boot_data():
@@ -154,4 +156,25 @@ def pulse():
 	"""A tiny check used when live updates are not reachable."""
 	if not capabilities():
 		raise frappe.PermissionError
-	return {"revision": revision(), "menu": menu_revision(), "now": str(now_datetime())}
+	return {
+		"revision": revision(),
+		"menu": menu_revision(),
+		"now": str(now_datetime()),
+		"ready": ready_tickets() if can("ready_alert") else [],
+	}
+
+
+def ready_tickets():
+	"""Food that became ready in the last minutes and is still waiting to be carried out."""
+	rows = frappe.db.sql(
+		"""select k.name as ticket, k.ready_at, k.resto_order as `order`, k.token, k.table_no, k.party, k.station,
+			k.order_type, (select sum(i.qty) from `tabResto KOT Item` i where i.parent = k.name and i.cancelled = 0) as dishes
+		from `tabResto KOT` k
+		where k.status = 'Ready' and k.kot_type = 'New' and k.ready_at > %s order by k.ready_at""",
+		add_to_date(now_datetime(), minutes=-READY_MINUTES, as_datetime=True),
+		as_dict=True,
+	)
+	for row in rows:
+		# Food that went back to the cook and is ready again is news.
+		row.key = f"{row.ticket} {row.pop('ready_at'):%H%M%S}"
+	return rows

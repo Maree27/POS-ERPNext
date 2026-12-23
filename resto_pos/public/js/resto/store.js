@@ -1,5 +1,6 @@
 import { reactive, ref } from "vue";
 import { io } from "socket.io-client";
+import { chime, notifyOutside } from "./alerts";
 
 export const boot = window.resto_boot || {};
 export const now = ref(Date.now());
@@ -99,10 +100,20 @@ export function ageing(seconds, loadedAt) {
 
 // Toasts
 
-export function toast(text, tone = "info", ms = 3800) {
+/** `more` can hold `open`, an order that a tap goes to, and for food alerts `ready`, the ticket, and its `key`. */
+export function toast(text, tone = "info", ms = 3800, more = {}) {
 	const id = uid();
-	state.toasts = [...state.toasts.slice(-2), { id, text, tone }];
+	const alerts = state.toasts.filter((row) => row.ready);
+	const others = state.toasts.filter((row) => !row.ready);
+	// Food that is waiting stays on the screen when other messages come in.
+	state.toasts = [...alerts.slice(-4), ...others.slice(-2), { id, text, tone, ...more }];
 	setTimeout(() => dismiss(id), ms);
+}
+
+export function tapToast(row) {
+	dismiss(row.id);
+	if (row.key) write("closed-ready", [...read("closed-ready", []), row.key].slice(-200));
+	if (row.open) go("order", row.open);
 }
 
 export function dismiss(id) {
@@ -286,11 +297,7 @@ function connect() {
 	socket.on("resto_update", (event) => {
 		revision = event.revision;
 		announce(event.kind);
-		if (event.kind === "ready" && can("serve") && !can("run_kitchen")) {
-			const place = event.table ? `Table ${event.table}` : `#${event.token}`;
-			toast(`${place}: ${event.station} is ready`, "good", 7000);
-			navigator.vibrate?.(120);
-		}
+		if (event.kind === "ready" && can("ready_alert")) pulse();
 		if (event.kind === "rejected" && can("take_order")) {
 			const place = event.table ? `Table ${event.table}` : `#${event.token}`;
 			toast(`${place}: ${event.station} rejected ${event.dishes}. ${event.reason}`, "bad", 15000);
@@ -300,12 +307,37 @@ function connect() {
 	});
 }
 
+const READY_STAYS = 15 * 60000;
+
+/** Alerts for food that waits at the pass. They go away by themselves once someone serves it. */
+function showReady(tickets) {
+	const waiting = new Set(tickets.map((row) => row.ticket));
+	state.toasts.filter((row) => row.ready && !waiting.has(row.ready)).forEach((row) => dismiss(row.id));
+	const seen = read("seen-ready", []);
+	const closed = read("closed-ready", []);
+	const shown = new Set(state.toasts.map((row) => row.ready));
+	const fresh = tickets.filter((row) => !seen.includes(row.key));
+	for (const row of tickets) {
+		// Also after the page was opened again, but without a second sound.
+		if (shown.has(row.ticket) || closed.includes(row.key)) continue;
+		const place = row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}` : `${row.order_type} #${row.token}`;
+		const text = `${place}: ${row.dishes === 1 ? "1 dish" : `${row.dishes} dishes`} ready to ${row.table_no ? "serve" : "hand over"} (${row.station})`;
+		toast(text, "good", READY_STAYS, { open: row.order, ready: row.ticket, key: row.key });
+		if (document.hidden && fresh.includes(row) && read("ready-outside", false)) notifyOutside("Food is ready", text, `/resto/order/${encodeURIComponent(row.order)}`).catch(() => {});
+	}
+	if (!fresh.length) return;
+	write("seen-ready", [...seen, ...fresh.map((row) => row.key)].slice(-200));
+	if (read("ready-sound", true)) chime([988, 1319, 1568]);
+	navigator.vibrate?.([150, 80, 150]);
+}
+
 async function pulse() {
-	if (document.hidden) return;
+	if (document.hidden && !can("ready_alert")) return;
 	try {
 		const result = await call("boot.pulse");
 		if (revision !== null && result.revision !== revision) announce();
 		revision = result.revision;
+		showReady(result.ready || []);
 		if (state.menu && result.menu !== state.menu.revision) loadMenu(true).catch(() => {});
 	} catch {
 		// `call` already marked the app as offline
@@ -320,6 +352,12 @@ export function startLive() {
 	// Even with a socket, check now and then in case a message was missed while asleep.
 	setInterval(pulse, 45000);
 	document.addEventListener("visibilitychange", pulse);
+	navigator.serviceWorker?.addEventListener("message", (event) => {
+		if (event.data?.type !== "open") return;
+		history.pushState({}, "", event.data.path);
+		state.route = parseRoute();
+	});
+	pulse();
 }
 
 export function setTheme(theme) {

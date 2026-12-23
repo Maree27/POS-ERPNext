@@ -7,7 +7,7 @@
 				<button v-for="row in stations" :key="row.name" role="tab" :aria-selected="station === row.name" :class="{ on: station === row.name }" @click="pick(row.name)">{{ row.name }} <small>{{ count(row.name) }}</small></button>
 			</div>
 			<div class="spacer"></div>
-			<ul class="heat-key" aria-label="Timer colours">
+			<ul class="heat-key" aria-label="Timer colours, counted from Accept">
 				<li><i class="green"></i>On time</li><li><i class="yellow"></i>{{ limits.warn }} min</li><li><i class="red"></i>{{ limits.late }} min</li>
 			</ul>
 			<button class="btn" :aria-pressed="sound" @click="toggleSound">{{ sound ? "Sound on" : "Sound off" }}</button>
@@ -23,7 +23,7 @@
 						<h2>{{ place(kot) }}<small v-if="kot.party && kot.party !== 'A'"> / {{ kot.party }}</small></h2>
 						<p>#{{ kot.token }} · {{ kot.station }} · {{ kot.sent_at }}<template v-if="kot.captain"> · {{ kot.captain }}</template></p>
 					</div>
-					<strong class="kot-clock">{{ kot.kot_type === "Cancel" ? "Cancel" : $clock(age(kot)) }}</strong>
+					<strong class="kot-clock">{{ kot.kot_type === "Cancel" ? "Cancel" : kot.status === "New" ? "New" : $clock(age(kot)) }}</strong>
 				</header>
 				<p v-if="kot.customer_name || kot.promised_at || kot.offline" class="kot-guest"><b v-if="kot.promised_at">Ready by {{ kot.promised_at }}</b><span v-if="kot.customer_name">{{ kot.customer_name }}</span><span v-if="kot.offline">Taken offline</span></p>
 				<p v-if="kot.order_notes" class="kot-note">{{ kot.order_notes }}</p>
@@ -72,10 +72,11 @@
 </template>
 
 <script>
+import { chime } from "./alerts";
 import { ageing, answeredAt, attempt, boot, call, can, heat, onChange, read, toast, write } from "./store";
 
 const REASONS = ["Meat not available", "Out of stock", "Kitchen too busy", "Station closed", "Note not clear"];
-const RANK = { Preparing: 0, New: 0, Ready: 1 };
+const RANK = { New: 0, Preparing: 1, Ready: 2 };
 
 export default {
 	data() {
@@ -98,8 +99,8 @@ export default {
 	},
 	computed: {
 		tickets() {
-			// Late food first, finished food last
-			return [...this.board].sort((a, b) => (b.kot_type === "Cancel") - (a.kot_type === "Cancel") || RANK[a.status] - RANK[b.status] || b.age - a.age);
+			// New tickets wait for an answer, so they come first. Then late food, and finished food last
+			return [...this.board].sort((a, b) => (b.kot_type === "Cancel") - (a.kot_type === "Cancel") || RANK[a.status] - RANK[b.status] || (b.age ?? -1) - (a.age ?? -1) || b.waited - a.waited);
 		},
 		limits() {
 			const own = this.stations.find((row) => row.name === this.station) || {};
@@ -123,7 +124,7 @@ export default {
 			try {
 				const result = await call("kitchen.get_board", { station: this.station || null });
 				const known = new Set(this.board.map((row) => row.name));
-				if (this.loaded && this.sound && result.tickets.some((row) => !known.has(row.name))) this.chime();
+				if (this.loaded && this.sound && result.tickets.some((row) => !known.has(row.name))) chime();
 				Object.assign(this, { board: result.tickets, counts: result.counts, loaded: true, loadedAt: answeredAt(result) });
 			} catch (error) {
 				if (!this.loaded) toast(error.message, "bad");
@@ -133,10 +134,10 @@ export default {
 			return this.counts.filter((row) => (!station || row.station === station) && row.status !== "Ready").reduce((sum, row) => sum + row.tickets, 0);
 		},
 		age(kot) {
-			return kot.took ?? ageing(kot.age, this.loadedAt);
+			return kot.took ?? ageing(kot.age ?? 0, this.loadedAt);
 		},
 		tone(kot) {
-			return heat(this.age(kot), kot.station);
+			return kot.status === "New" ? "new" : heat(this.age(kot), kot.station);
 		},
 		async move(kot, status) {
 			const method = status === "Served" ? "serve_ticket" : "set_status";
@@ -169,21 +170,7 @@ export default {
 		toggleSound() {
 			this.sound = !this.sound;
 			write("kitchen-sound", this.sound);
-			if (this.sound) this.chime();
-		},
-		chime() {
-			this.audio = this.audio || new AudioContext();
-			[880, 1175].forEach((pitch, index) => {
-				const at = this.audio.currentTime + index * 0.16;
-				const tone = this.audio.createOscillator();
-				const volume = this.audio.createGain();
-				tone.frequency.value = pitch;
-				volume.gain.setValueAtTime(0.25, at);
-				volume.gain.exponentialRampToValueAtTime(0.001, at + 0.45);
-				tone.connect(volume).connect(this.audio.destination);
-				tone.start(at);
-				tone.stop(at + 0.5);
-			});
+			if (this.sound) chime();
 		},
 	},
 };
