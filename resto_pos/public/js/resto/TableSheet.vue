@@ -1,5 +1,6 @@
 <template>
-	<Sheet :title="`Table ${table.name}`" :subtitle="`${table.shape}, ${table.seats + joinedSeats} seats${joinedHere.length ? `, joined with ${joinedHere.join(', ')}` : ''}`" @close="$emit('close')">
+	<SeatMove v-if="moving" :order="moving" @close="moving = null" @done="moved" />
+	<Sheet v-else :title="`Table ${table.name}`" :subtitle="`${table.shape}, ${table.seats + joinedSeats} seats${joinedHere.length ? `, joined with ${joinedHere.join(', ')}` : ''}`" @close="$emit('close')">
 		<div v-if="table.needs_cleaning && !table.orders.length" class="call-out">
 			<p>The guests have left and paid.</p>
 			<button class="btn primary wide" @click="clean"><Icon name="broom" />Table is clean</button>
@@ -33,6 +34,7 @@
 			<div v-if="$can('move_order')" class="join">
 				<h3>Change this table</h3>
 				<div class="menu-list">
+					<button v-for="order in movable" :key="order.name" :disabled="busy" @click="move(order)"><Icon name="move" /><span class="grow">{{ movable.length > 1 ? `Move party ${order.party} to another table` : "Move guests to another table" }}<small>Everyone, or only one of them with their dishes</small></span></button>
 					<button @click="mode = 'join'"><Icon name="link" /><span class="grow">Join with other tables<small>For a group that needs more than one table</small></span></button>
 					<button v-if="joinedHere.length" @click="separate"><Icon name="move" /><span class="grow">Pull tables apart<small>{{ joinedHere.join(", ") }} {{ joinedHere.length === 1 ? "becomes its own table" : "become their own tables" }} again</small></span></button>
 					<button v-else-if="!table.split_into" @click="mode = 'split'"><Icon name="split" /><span class="grow">Split this table<small>Two parties at one table, each with their own order</small></span></button>
@@ -66,21 +68,25 @@
 
 <script>
 import { attempt, go, state, uid } from "./store";
+import SeatMove from "./SeatMove.vue";
 import TableShape from "./TableShape.vue";
 import { untilThen } from "./rules";
 
 const letters = (count) => Array.from({ length: count }, (_, index) => String.fromCharCode(65 + index));
 
 export default {
-	components: { TableShape },
+	components: { SeatMove, TableShape },
 	props: { table: { type: Object, required: true }, tables: { type: Array, required: true } },
 	emits: ["close", "changed"],
 	data() {
-		return { guests: Math.min(2, this.table.seats), others: [], mode: null, oneBill: true, party: "", busy: false };
+		return { guests: Math.min(2, this.table.seats), others: [], mode: null, moving: null, oneBill: true, party: "", busy: false };
 	},
 	computed: {
 		joinedHere() {
 			return this.tables.filter((row) => row.joined_to === this.table.name).map((row) => row.name);
+		},
+		movable() {
+			return this.table.orders.filter((order) => !order.local);
 		},
 		joinedSeats() {
 			return this.tables.filter((row) => row.joined_to === this.table.name).reduce((sum, row) => sum + row.seats, 0);
@@ -135,6 +141,15 @@ export default {
 				this.$emit("changed");
 				this.$emit("close");
 			}
+		},
+		async move(order) {
+			this.busy = true;
+			this.moving = (await attempt("orders.get_order", { name: order.name })) || null;
+			this.busy = false;
+		},
+		moved() {
+			this.$emit("changed");
+			this.$emit("close");
 		},
 		clean() {
 			this.done(attempt("floor.clean_table", { table: this.table.name }));

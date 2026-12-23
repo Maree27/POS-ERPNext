@@ -13,6 +13,7 @@
   "order_type",
   "table_no",
   "party",
+  "moved_from",
   "captain",
   "customer_name",
   "promised_at",
@@ -93,6 +94,11 @@
    "fieldname": "party",
    "fieldtype": "Data",
    "label": "Party"
+  },
+  {
+   "fieldname": "moved_from",
+   "fieldtype": "Data",
+   "label": "Moved From Table"
   },
   {
    "fieldname": "captain",
@@ -185,7 +191,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 12:30:00.000000",
+ "modified": "2026-12-23 20:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto KOT",

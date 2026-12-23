@@ -13,14 +13,24 @@ BACK = {"Preparing": "New", "Ready": "Preparing"}
 ACTIVE = ("New", "Preparing", "Ready")
 
 
+def orders_of(ticket_name):
+	return sorted(frappe.get_all("Resto Order Item", {"kot": ticket_name}, pluck="parent", distinct=True))
+
+
+def lock_ticket(ticket_name):
+	"""The orders behind a ticket, then the ticket: always locked this way round, as in resto_pos.orders."""
+	names = orders_of(ticket_name)
+	documents = [lock("Resto Order", name) for name in names]
+	ticket = lock("Resto KOT", ticket_name)
+	if set(orders_of(ticket_name)) - set(names):
+		# The guests moved to another order while this was waiting for the lock.
+		frappe.throw(_("This changed on another device. Refresh and try again."))
+	return documents, ticket
+
+
 def set_status(ticket_name, status):
 	"""Move one ticket. Repeating a tap that already worked does nothing."""
-	parents = sorted(
-		frappe.get_all("Resto Order Item", {"kot": ticket_name}, pluck="parent", distinct=True)
-	)
-	# Orders are always locked before tickets, the same way round as in resto_pos.orders.
-	documents = [lock("Resto Order", name) for name in parents]
-	ticket = lock("Resto KOT", ticket_name)
+	documents, ticket = lock_ticket(ticket_name)
 
 	if ticket.kot_type == "Cancel":
 		ticket.status = "Acknowledged"
@@ -76,11 +86,7 @@ def reject(ticket_name, lines, reason, sold_out=False):
 	reason = cstr(reason).strip()[:140]
 	if not reason:
 		frappe.throw(_("Write why, so the captain can tell the guest."))
-	parents = sorted(
-		frappe.get_all("Resto Order Item", {"kot": ticket_name}, pluck="parent", distinct=True)
-	)
-	documents = [lock("Resto Order", name) for name in parents]
-	ticket = lock("Resto KOT", ticket_name)
+	documents, ticket = lock_ticket(ticket_name)
 	if ticket.kot_type != "New" or ticket.status not in ("New", "Preparing"):
 		frappe.throw(_("Only a new or cooking ticket can be rejected."))
 	turned_down = [line for line in ticket.items if not line.cancelled and (not lines or line.name in lines)]

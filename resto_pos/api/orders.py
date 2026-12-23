@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr
+from frappe.utils import add_to_date, cint, cstr, flt
 
 from resto_pos import billing, choices, kitchen, orders
 from resto_pos.permissions import can, left_out, matrix, require
@@ -89,6 +89,8 @@ def ticket_view(ticket):
 		"order_type": ticket.order_type,
 		"table_no": ticket.table_no,
 		"party": ticket.party,
+		"moved_from": ticket.moved_from,
+		"status": ticket.status,
 		"customer_name": ticket.customer_name,
 		"promised_at": str(ticket.promised_at)[11:16] if ticket.promised_at else None,
 		"sent_at": str(ticket.sent_at),
@@ -321,9 +323,7 @@ def split_order(order, picks, table=None, target=None):
 	if not picks:
 		frappe.throw(_("Choose the dishes to move."))
 	if target:
-		first, second = sorted((order, target))
-		loaded = {name: orders.load(name) for name in (first, second)}
-		source, destination = loaded[order], loaded[target]
+		source, destination = load_two(order, target)
 	else:
 		source = orders.load(order)
 		destination = orders.new_order(
@@ -353,16 +353,75 @@ def split_order(order, picks, table=None, target=None):
 
 @api("move_order", write=True)
 def merge_orders(order, target):
-	"""Bring everything from one order into another."""
-	rows = frappe.get_all(
-		"Resto Order Item", {"parent": order, "kitchen_status": ["!=", "Cancelled"], "is_part": 0}, pluck="name"
-	)
-	guests = frappe.db.get_value("Resto Order", order, "guests")
-	result = split_order(order, [{"row": name} for name in rows], target=target)
-	document = orders.load(target)
-	document.guests = cint(document.guests) + cint(guests)
-	orders.save(document)
-	return {"target": view(document), "source": result["source"]}
+	"""Bring everything from one order into another. Its guests get the next free person numbers."""
+	source, destination = load_two(order, target)
+	return join_guests(source, destination, orders.priced_rows(source), orders.party_size(source))
+
+
+@api("move_order", write=True)
+def move_guests(order, guests=1, picks=None, table=None, target=None, share=0):
+	"""Some guests move to another table with their dishes. The others stay with theirs.
+
+	They get an order of their own at `table`, or join the open order `target`.
+	With `share` they may sit down at a table that already has guests.
+	"""
+	picks = parse(picks, [])
+	if target:
+		source, destination = load_two(order, target)
+	else:
+		source, destination = orders.load(order), None
+	if source.order_type != "Dine In":
+		frappe.throw(_("Only dine in orders have a table."))
+	if not destination:
+		if not table:
+			frappe.throw(_("Choose a table first."))
+		destination = orders.new_order(
+			{"order_type": "Dine In", "table_no": table, "share": cint(share), "guests": 1}
+		)
+		if destination.table_no == source.table_no:
+			frappe.throw(_("They already sit at table {0}.").format(source.table_no))
+		# The same waiter looks after them, and they have been here since the first order.
+		destination.update({field: source.get(field) for field in ("captain", "opened_at", "business_date")})
+	rows = [(orders.find_row(source, pick["row"]), pick.get("qty")) for pick in picks]
+	seats = {cint(row.seat) for row, _qty in rows} - {0}
+	guests = max(cint(guests), len(seats), 1)
+	return join_guests(source, destination, rows, guests, new=not target)
+
+
+def load_two(order, target):
+	if order == target:
+		frappe.throw(_("Choose a different order."))
+	loaded = {name: orders.load(name) for name in sorted((order, target))}
+	return loaded[order], loaded[target]
+
+
+def join_guests(source, destination, rows, guests, new=False):
+	"""Move `guests` people with their dishes. The order they leave closes when nobody is left."""
+	rows = [row if isinstance(row, tuple) else (row, None) for row in rows]
+	for row, qty in rows:
+		if flt(qty or row.qty) > orders.free_qty(row):
+			frappe.throw(_("{0} is already paid, so it stays on this bill.").format(row.item_name))
+	size = orders.party_size(source)
+	there = 0 if new else orders.party_size(destination)
+	# Person numbers stay when somebody leaves, so the highest one can be above the number of guests.
+	last = max(there, *orders.seats_used(destination), 0)
+	seats = sorted({cint(row.seat) for row, _qty in rows} - {0})
+	picks = []
+	for row, qty in rows:
+		seat = last + seats.index(cint(row.seat)) + 1 if cint(row.seat) else 0
+		picks.append({"row": row.name, "qty": qty, "seat": seat})
+	orders.move_rows(source, destination, picks)
+	destination.guests = there + guests
+	orders.save(destination)
+	if guests < size or orders.priced_rows(source):
+		source.guests = max(1, size - guests)
+	else:
+		orders.complete(source, "Cancelled")
+		source.cancel_reason = _("Moved to order {0}").format(destination.token)
+		if source.table_no and not orders.open_parties(source.table_no, exclude=source.name):
+			orders.release_table(source.table_no, dirty=True)
+	orders.save(source)
+	return {"source": view(source), "target": view(destination)}
 
 
 @api("serve", write=True)

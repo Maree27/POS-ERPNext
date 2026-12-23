@@ -42,7 +42,7 @@ export function printTickets(tickets) {
 			.map(
 				(ticket) => `<section class="page">
 			<div class="c"><b>${escape(ticket.station)}${ticket.kot_type === "Cancel" ? " · CANCEL" : ""}</b>
-			<h2>${escape(place(ticket))}</h2>#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}
+			<h2>${escape(place(ticket))}</h2>${ticket.moved_from ? `<b>MOVED FROM TABLE ${escape(ticket.moved_from)}</b><br>` : ""}#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}
 			${ticket.customer_name ? `<br><b>${escape(ticket.customer_name)}</b>` : ""}${ticket.promised_at ? `<br><b>Ready by ${escape(ticket.promised_at)}</b>` : ""}</div><hr>
 			<table class="big">${ticket.items
 				.map(

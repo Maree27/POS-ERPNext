@@ -284,17 +284,10 @@ def make_ticket(order, station, rows, kot_type="New", offline=None):
 	ticket = frappe.new_doc("Resto KOT")
 	ticket.update(
 		{
-			"resto_order": order.name,
 			"kot_type": kot_type,
 			"station": station,
 			"status": "New",
-			"token": order.token,
-			"order_type": order.order_type,
-			"table_no": order.table_no,
-			"party": order.party,
-			"captain": order.captain,
-			"customer_name": order.customer_name,
-			"promised_at": order.promised_at,
+			**ticket_labels(order),
 			"sent_at": offline.at if offline else now_datetime(),
 			"offline": 1 if offline else 0,
 		}
@@ -316,6 +309,12 @@ def make_ticket(order, station, rows, kot_type="New", offline=None):
 	ticket.flags.ignore_links = True
 	ticket.insert()
 	return ticket
+
+
+def ticket_labels(order):
+	"""What a kitchen ticket says about its order."""
+	fields = ("token", "order_type", "table_no", "party", "captain", "customer_name", "promised_at")
+	return {"resto_order": order.name, **{field: order.get(field) for field in fields}}
 
 
 def refresh(order):
@@ -517,27 +516,39 @@ def mark_ticket_items(order, parts, reject_reason=None):
 
 def change_ticket(order, part, values):
 	"""Change the ticket lines made from one order row. A line that covers more dishes is split."""
-	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	ticket = lock("Resto KOT", part.kot)
-	left = flt(part.qty)
-	for line in sorted(ticket.items, key=lambda line: (line.seat != part.seat, line.qty != part.qty, line.idx)):
-		if left <= 0:
-			break
-		if line.cancelled or not same_dish(line, part, combos):
-			continue
-		if flt(line.qty) <= left:
-			left -= flt(line.qty)
-			line.update(values)
-		else:
-			line.qty = flt(line.qty) - left
-			same = ("item", "item_name", "seat", "notes", "addons", "combo")
-			ticket.append("items", {**{field: line.get(field) for field in same}, "qty": left, **values})
-			left = 0
+	for line in ticket_lines(ticket, order, part):
+		line.update(values)
 	if all(line.cancelled for line in ticket.items):
 		ticket.status = "Cancelled"
 	ticket.flags.ignore_permissions = True
 	ticket.save()
 	return ticket
+
+
+def ticket_lines(ticket, order, part, skip=()):
+	"""Ticket lines holding exactly the dishes of one order row. `skip` are lines already used."""
+	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
+	left = flt(part.qty)
+	found = []
+	for line in sorted(ticket.items, key=lambda line: (line.seat != part.seat, line.qty != part.qty, line.idx)):
+		if left <= 0:
+			break
+		if line.cancelled or line in skip or not same_dish(line, part, combos):
+			continue
+		if flt(line.qty) <= left:
+			left -= flt(line.qty)
+			found.append(line)
+		else:
+			line.qty = flt(line.qty) - left
+			found.append(ticket.append("items", {**ticket_line(line), "qty": left}))
+			left = 0
+	return found
+
+
+def ticket_line(line):
+	fields = ("item", "item_name", "qty", "seat", "notes", "addons", "combo", "done")
+	return {field: line.get(field) for field in fields}
 
 
 def set_notes(order, notes):
@@ -563,19 +574,75 @@ def set_notes(order, notes):
 
 
 def move_rows(source, target, picks):
-	"""Move dishes from one open order to another, keeping their kitchen tickets."""
+	"""Move dishes from one open order to another. Their kitchen tickets follow them.
+
+	picks: [{row, qty, seat}]. Without a seat the dish stays with the same person number.
+	"""
 	if source.name == target.name:
 		frappe.throw(_("Choose a different order."))
 	drop_unpaid_bills(source)
 	drop_unpaid_bills(target)
+	moved = []
 	for pick in picks:
 		row = find_row(source, pick["row"])
 		if row.kitchen_status == "Cancelled":
 			continue
 		part = carve(source, row, pick.get("qty") or row.qty)
-		for line in (part, *choices.parts_of(source, part)):
-			target.append("items", {**copy_row(line), "seat": pick.get("seat", part.seat)})
-			source.remove(line)
+		seat = cint(pick.get("seat", part.seat))
+		moved += [(line, seat) for line in (part, *choices.parts_of(source, part))]
+	move_tickets(source, target, moved)
+	for line, seat in moved:
+		target.append("items", {**copy_row(line), "seat": seat})
+		source.remove(line)
+
+
+def move_tickets(source, target, moved):
+	"""Give the kitchen the new table of moved dishes. Status, times and ticks stay as they are.
+
+	A ticket that also has dishes of guests who stay is divided in two.
+	moved: [(row of the source order, new person number)].
+	"""
+	waiting = (*COOKING, "Ready")
+	tickets = {}
+	for row, seat in moved:
+		if row.kot and row.kitchen_status in waiting:
+			tickets.setdefault(row.kot, []).append((row, seat))
+	leaving = [row for row, _seat in moved]
+	for name, rows in sorted(tickets.items()):
+		stays = any(
+			row.kot == name and row.kitchen_status in waiting and row not in leaving for row in source.items
+		) or frappe.get_all(
+			"Resto Order Item",
+			{"kot": name, "kitchen_status": ["in", waiting], "parent": ["not in", (source.name, target.name)]},
+			limit=1,
+		)
+		ticket = lock("Resto KOT", name)
+		taken = []
+		for row, seat in rows:
+			lines = ticket_lines(ticket, source, row, skip=taken)
+			taken += lines
+			for line in lines:
+				line.seat = seat
+		moved_from = ticket.table_no if ticket.table_no != target.table_no else ticket.moved_from
+		if stays:
+			part = frappe.new_doc("Resto KOT")
+			same = ("kot_type", "station", "status", "sent_at", "started_at", "ready_at", "offline")
+			part.update({field: ticket.get(field) for field in same})
+			for line in taken:
+				part.append("items", ticket_line(line))
+				ticket.remove(line)
+			ticket.flags.ignore_permissions = True
+			ticket.save()
+			ticket = part
+		ticket.update({**ticket_labels(target), "moved_from": moved_from})
+		ticket.flags.ignore_permissions = True
+		# A new order is saved after its tickets.
+		ticket.flags.ignore_links = True
+		ticket.save()
+		for row, _seat in rows:
+			row.kot = ticket.name
+	if tickets:
+		notify("kitchen")
 
 
 def copy_row(row):
@@ -598,8 +665,20 @@ def cancel_order(order, reason):
 
 
 def relabel_tickets(order):
+	"""Show the kitchen where the guests sit now."""
 	frappe.db.sql(
-		"""update `tabResto KOT` set table_no = %s, party = %s
-		where resto_order = %s and status in ('New', 'Preparing', 'Ready')""",
-		(order.table_no, order.party, order.name),
+		"""update `tabResto KOT` set moved_from = if(table_no <=> %(table)s, moved_from, table_no),
+			table_no = %(table)s, party = %(party)s
+		where resto_order = %(order)s and status in ('New', 'Preparing', 'Ready')""",
+		{"table": order.table_no, "party": order.party, "order": order.name},
 	)
+	notify("kitchen")
+
+
+def party_size(order):
+	"""Guests at the table: at least as many as there are people with dishes."""
+	return max(cint(order.guests), len(seats_used(order)), 1)
+
+
+def seats_used(order):
+	return {cint(row.seat) for row in order.items if row.kitchen_status != "Cancelled"} - {0}

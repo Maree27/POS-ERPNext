@@ -25,7 +25,7 @@
 					</div>
 					<strong class="kot-clock">{{ kot.kot_type === "Cancel" ? "Cancel" : kot.status === "New" ? "New" : $clock(age(kot)) }}</strong>
 				</header>
-				<p v-if="kot.customer_name || kot.promised_at || kot.offline" class="kot-guest"><b v-if="kot.promised_at">Ready by {{ kot.promised_at }}</b><span v-if="kot.customer_name">{{ kot.customer_name }}</span><span v-if="kot.offline">Taken offline</span></p>
+				<p v-if="kot.customer_name || kot.promised_at || kot.offline || kot.moved_from" class="kot-guest"><b v-if="kot.moved_from">Moved from table {{ kot.moved_from }}</b><b v-if="kot.promised_at">Ready by {{ kot.promised_at }}</b><span v-if="kot.customer_name">{{ kot.customer_name }}</span><span v-if="kot.offline">Taken offline</span></p>
 				<p v-if="kot.order_notes" class="kot-note">{{ kot.order_notes }}</p>
 				<ul>
 					<li v-for="line in kot.items" :key="line.name" :class="{ done: line.done, gone: line.cancelled || kot.kot_type === 'Cancel' }">

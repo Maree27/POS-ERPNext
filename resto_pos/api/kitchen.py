@@ -16,7 +16,7 @@ def get_board(station=None):
 	if station:
 		where += " and k.station = %(station)s"
 	tickets = frappe.db.sql(
-		f"""select k.name, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party,
+		f"""select k.name, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party, k.moved_from,
 			k.sent_at, k.started_at, k.ready_at, k.customer_name, k.promised_at, k.offline, o.delivery_mode,
 			u.full_name as captain, o.channel, o.notes as order_notes
 		from `tabResto KOT` k

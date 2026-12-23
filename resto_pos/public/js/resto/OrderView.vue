@@ -46,6 +46,7 @@
 						<template v-else>New order</template>
 					</p>
 				</div>
+				<button v-if="canMove" class="btn small" @click="sheet = 'move'"><Icon name="move" />Move</button>
 				<button v-if="order && isOpen && !order.local && !order.outline" class="icon-btn" aria-label="More actions" @click="sheet = 'actions'"><Icon name="more" /></button>
 			</header>
 
@@ -161,7 +162,7 @@
 
 		<Sheet v-if="sheet === 'actions'" title="Order actions" @close="sheet = null">
 			<div class="menu-list">
-				<button v-if="dineIn && $can('move_order')" @click="sheet = 'move'"><Icon name="move" />Move to another table</button>
+				<button v-if="dineIn && $can('move_order')" @click="sheet = 'move'"><Icon name="move" />Move guests to another table</button>
 				<button v-if="order.items.length" @click="sheet = 'split'"><Icon name="split" />Split dishes into another order</button>
 				<button v-if="dineIn && $can('move_order')" @click="go('floor', order.table_no)"><Icon name="floor" />Join, split or share the table</button>
 				<button v-if="$can('move_order')" @click="sheet = 'merge'"><Icon name="link" />Merge into another order</button>
@@ -180,7 +181,8 @@
 			<p v-if="tried && missing(guest)" class="bad" role="alert">{{ missing(guest) }}</p>
 			<template #actions><button class="btn primary wide" @click="saveGuest">Save</button></template>
 		</Sheet>
-		<MoveSheet v-if="['move', 'split', 'merge'].includes(sheet)" :mode="sheet" :order="order" @close="sheet = null" @done="moved" />
+		<MoveSheet v-if="['split', 'merge'].includes(sheet)" :mode="sheet" :order="order" @close="sheet = null" @done="moved" />
+		<SeatMove v-if="sheet === 'move'" :order="order" @close="sheet = null" @done="moved" />
 		<Sheet v-if="sheet === 'captain'" title="Who takes over?" @close="sheet = null">
 			<div class="menu-list"><button v-for="row in captains" :key="row.name" :class="{ on: row.full_name === order.captain }" @click="setCaptain(row.name)">{{ row.full_name }}</button></div>
 		</Sheet>
@@ -218,6 +220,7 @@ import MoveSheet from "./MoveSheet.vue";
 import NoteField from "./NoteField.vue";
 import OfflinePay from "./OfflinePay.vue";
 import ReasonForm from "./ReasonForm.vue";
+import SeatMove from "./SeatMove.vue";
 
 // Dishes drawn at first, and added each time the list is scrolled to its end.
 const BATCH = 120;
@@ -226,7 +229,7 @@ const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
 
 export default {
-	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm },
+	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm, SeatMove },
 	props: { id: String },
 	data() {
 		return {
@@ -276,6 +279,9 @@ export default {
 			const row = this.info;
 			const by = row.promised_at && `Ready by ${row.promised_at.slice(11, 16)}`;
 			return [row.customer_name, row.phone, row.channel_ref && `Ref ${row.channel_ref}`, row.delivery_mode === "Delivery" && "Delivery", by].filter(Boolean).join(" · ") || "Add guest name and phone";
+		},
+		canMove() {
+			return this.order && this.dineIn && this.isOpen && !this.order.local && !this.order.outline && can("move_order");
 		},
 		openFor() {
 			return ageing(this.order.open_seconds, this.loadedAt);

@@ -177,8 +177,9 @@ class TestRestaurant(IntegrationTestCase):
 		result = orders.split_order(first["name"], [{"row": row, "qty": 1}])
 		self.assertEqual(result["source"]["items"][0]["qty"], 2)
 		self.assertEqual((result["target"]["party"], result["target"]["items"][0]["qty"]), ("C", 1))
-		self.cook(first["name"])
+		self.cook(result["target"]["name"])
 		self.assertEqual(frappe.db.get_value("Resto Order", result["target"]["name"], "status"), "Ready")
+		self.assertEqual(frappe.db.get_value("Resto Order", first["name"], "status"), "In Kitchen")
 
 		merged = orders.merge_orders(result["target"]["name"], second["name"])
 		self.assertEqual(sum(line["qty"] for line in merged["target"]["items"]), 2)
@@ -373,6 +374,86 @@ class TestRestaurant(IntegrationTestCase):
 		)
 		self.assertIsNone(frappe.db.get_value("Resto Table", other, "joined_to"))
 
+	def board(self, table):
+		return {
+			ticket.station: ticket
+			for ticket in kitchen.get_board()["tickets"]
+			if ticket.table_no == table and ticket.kot_type == "New"
+		}
+
+	def test_one_guest_moves_with_their_dishes(self):
+		other = self.make_table()
+		order = self.order(
+			[
+				{"item": "French Fries", "qty": 1, "seat": 1},
+				{"item": "French Fries", "qty": 2, "seat": 3},
+				{"item": "Garden Salad", "qty": 1, "seat": 2},
+				{"item": "Iced Latte", "qty": 1, "seat": 3},
+			],
+			guests=3,
+		)
+		food = next(ticket["name"] for ticket in order["tickets"] if ticket["station"] == "Kitchen")
+		bar = next(ticket["name"] for ticket in order["tickets"] if ticket["station"] == "Bar")
+		kitchen.set_status(food, "Preparing")
+		line = next(row for row in self.board(self.table)["Kitchen"]["items"] if row.qty == 2)
+		kitchen.mark_line(food, line.name)
+		started = frappe.db.get_value("Resto KOT", food, ["sent_at", "started_at"])
+
+		picks = [{"row": row["name"], "qty": row["qty"]} for row in order["items"] if row["seat"] == 3]
+		result = orders.move_guests(order["name"], guests=1, picks=picks, table=other)
+		source, target = result["source"], result["target"]
+		self.assertEqual((source["table_no"], source["guests"], len(source["items"])), (self.table, 2, 2))
+		self.assertEqual((target["table_no"], target["guests"], target["status"]), (other, 1, "In Kitchen"))
+		self.assertEqual({row["seat"] for row in target["items"]}, {1})
+
+		# The food ticket is divided, the bar ticket goes along as it is.
+		stayed, moved = self.board(self.table), self.board(other)
+		self.assertEqual([(row.item_name, row.qty) for row in stayed["Kitchen"]["items"]], [("French Fries", 1), ("Garden Salad", 1)])
+		self.assertEqual([(row.qty, row.seat, row.done) for row in moved["Kitchen"]["items"]], [(2, 1, 1)])
+		self.assertEqual((moved["Kitchen"].status, moved["Kitchen"].moved_from), ("Preparing", self.table))
+		self.assertEqual(frappe.db.get_value("Resto KOT", moved["Kitchen"].name, ["sent_at", "started_at"]), started)
+		self.assertNotIn("Bar", stayed)
+		self.assertEqual((moved["Bar"].name, moved["Bar"].status), (bar, "New"))
+
+		# Each table is cooked and served by itself.
+		kitchen.set_status(moved["Kitchen"].name, "Ready")
+		status = lambda row: frappe.db.get_value("Resto Order", row["name"], "status")  # noqa: E731
+		self.assertEqual(status(source), "In Kitchen")
+		kitchen.set_status(food, "Ready")
+		self.assertEqual(status(source), "Ready")
+
+	def test_guest_joins_an_order_at_another_table(self):
+		self.open_shift()
+		other = self.make_table()
+		order = self.order([{"item": "French Fries", "qty": 1, "seat": 1}, {"item": "Garden Salad", "qty": 1, "seat": 2}], guests=2)
+		host = self.order([{"item": "French Fries", "qty": 1, "seat": 1}], table=other, guests=2)
+		fries = order["items"][0]["name"]
+		with self.assertRaises(frappe.ValidationError):
+			orders.move_guests(order["name"], picks=[{"row": fries}], table=other)
+		with self.assertRaises(frappe.ValidationError):
+			orders.move_guests(order["name"], picks=[{"row": fries}], table=self.table, share=1)
+		target = orders.move_guests(order["name"], picks=[{"row": fries}], target=host["name"])["target"]
+		self.assertEqual((target["guests"], sorted(row["seat"] for row in target["items"])), (3, [1, 3]))
+
+		# The last guest follows, so the old order closes and the table needs cleaning.
+		target = orders.merge_orders(order["name"], host["name"])["target"]
+		self.assertEqual((target["guests"], sorted(row["seat"] for row in target["items"])), (4, [1, 3, 4]))
+		self.assertEqual(frappe.db.get_value("Resto Order", order["name"], "status"), "Cancelled")
+		self.assertEqual(frappe.db.get_value("Resto Table", self.table, "needs_cleaning"), 1)
+
+	def test_guest_moves_before_ordering_and_paid_dishes_stay(self):
+		self.open_shift()
+		other, third = self.make_table(), self.make_table()
+		order = self.order([{"item": "French Fries", "qty": 1, "seat": 1}, {"item": "Garden Salad", "qty": 1, "seat": 2}], guests=3)
+		result = orders.move_guests(order["name"], guests=1, table=other)
+		self.assertEqual((result["source"]["guests"], result["target"]["items"]), (2, []))
+		bill = billing.split(order["name"], "person")["bills"][0]
+		self.pay(order["name"], bill["name"], ("Cash", bill["total"]))
+		with self.assertRaisesRegex(frappe.ValidationError, "already paid"):
+			orders.move_guests(order["name"], picks=[{"row": order["items"][0]["name"]}], table=third)
+		result = orders.move_guests(order["name"], picks=[{"row": order["items"][1]["name"]}], table=third)
+		self.assertEqual((result["source"]["guests"], result["target"]["table_no"]), (1, third))
+
 	def test_kitchen_board_and_item_ticks(self):
 		order = self.order([{"item": "French Fries", "qty": 1}, {"item": "Garden Salad", "qty": 2}])
 		ticket = next(t for t in kitchen.get_board("Kitchen")["tickets"] if t.name == order["tickets"][0]["name"])
@@ -551,7 +632,7 @@ class TestRestaurant(IntegrationTestCase):
 			(row.item, row.combo, row.qty, row.notes)
 			for row in frappe.get_all(
 				"Resto KOT Item",
-				{"parent": ["in", [ticket["name"] for ticket in order["tickets"]]]},
+				{"parent": ["in", frappe.get_all("Resto KOT", {"table_no": self.table}, pluck="name")]},
 				["item", "combo", "qty", "notes"],
 			)
 		}

@@ -22,7 +22,7 @@
 			</div>
 		</template>
 
-		<div v-if="showTables" class="table-picks">
+		<div v-if="place === 'table'" class="table-picks">
 			<button v-for="row in freeTables" :key="row.name" class="num" :class="{ on: target === row.name }" :aria-pressed="target === row.name" @click="target = row.name">{{ row.name }}<small>{{ row.seats }} seats</small></button>
 			<p v-if="loaded && !freeTables.length" class="hint">No free table right now.</p>
 		</div>
@@ -48,8 +48,8 @@ export default {
 	emits: ["close", "done"],
 	data() {
 		return {
-			TITLES: { move: "Move to another table", split: "Split dishes", merge: "Merge into another order" },
-			ACTIONS: { move: "Move party", split: "Split order", merge: "Merge orders" },
+			TITLES: { split: "Split dishes", merge: "Merge into another order" },
+			ACTIONS: { split: "Split order", merge: "Merge orders" },
 			picks: {},
 			place: "same",
 			target: null,
@@ -63,9 +63,6 @@ export default {
 	computed: {
 		movable() {
 			return this.order.items.filter((row) => row.status !== "Cancelled" && row.free > 0);
-		},
-		showTables() {
-			return this.mode === "move" || (this.mode === "split" && this.place === "table");
 		},
 		showOrders() {
 			return this.mode === "merge" || (this.mode === "split" && this.place === "order");
@@ -106,8 +103,7 @@ export default {
 			this.busy = true;
 			const name = this.order.name;
 			let result;
-			if (this.mode === "move") result = await attempt("floor.move_order", { order: name, table: this.target }, `Moved to table ${this.target}`);
-			else if (this.mode === "merge") result = await attempt("orders.merge_orders", { order: name, target: this.target }, "Orders merged");
+			if (this.mode === "merge") result = await attempt("orders.merge_orders", { order: name, target: this.target }, "Orders merged");
 			else {
 				const where = this.place === "table" ? { table: this.target } : this.place === "order" ? { target: this.target } : {};
 				result = await attempt("orders.split_order", { order: name, picks: this.picked, ...where }, "Order split");

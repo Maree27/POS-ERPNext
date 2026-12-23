@@ -5,7 +5,7 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 ## What it does
 
 - **Tables:** round, square and rectangular tables on a floor plan you can edit, with guest count, live status and timed reservations. A booked table turns purple with the guest name and time as soon as its booking is within 12 hours, and darker shortly before the guests arrive. Bookings show as a timeline by table or as a list.
-- **Orders:** dine in, take away and online. Dishes can be ordered per person. Orders can be split, merged or moved. Take away and online orders carry the guest's name, phone, address, delivery charge and ready time.
+- **Orders:** dine in, take away and online. Dishes can be ordered per person. Orders can be split or merged. A whole party can move to another table, or one guest with their own dishes while the others stay. Guests who move can keep their own bill or join an order at the new table, and the kitchen ticket shows the new table with its status and timer kept. Take away and online orders carry the guest's name, phone, address, delivery charge and ready time.
 - **Payment:** type the cash and card amounts side by side and take both with one press. The mode nobody typed in fills with the rest. Each person has a Pay button for only their own dishes, and the next person is ready right after.
 - **ERPNext desk:** the Desk button in the top bar (under More on a phone) opens ERPNext.
 - **Join and split tables:** push free or occupied tables together for one group, with one bill or separate bills. Divide one table into two to four sides, each with its own order and bill.

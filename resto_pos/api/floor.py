@@ -72,17 +72,22 @@ def clean_table(table):
 
 @api("move_order", write=True)
 def move_order(order, table, share=0):
-	"""Move a whole party to another table."""
+	"""Move a whole party to another table. With `share` it may be one that already has guests."""
 	document = orders.load(order)
 	if document.order_type != "Dine In":
 		frappe.throw(_("Only dine in orders have a table."))
 	old = document.table_no
 	document.home_table = None
 	orders.take_seat(document, table, share=cint(share))
+	if document.table_no == old:
+		frappe.throw(_("They already sit at table {0}.").format(old))
 	if not orders.open_parties(old, exclude=document.name):
 		orders.release_table(old, dirty=True)
 	orders.save(document, kind="floor")
 	orders.relabel_tickets(document)
+	frappe.db.set_value(
+		"Resto Reservation", {"resto_order": document.name, "status": "Seated"}, "table_no", document.table_no
+	)
 	return {"table": document.table_no}
 
 
