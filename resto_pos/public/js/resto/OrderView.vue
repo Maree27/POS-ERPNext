@@ -76,7 +76,7 @@
 					<p>{{ dineIn ? "Pick a person, then tap their dishes." : "Tap dishes to add them." }}</p>
 				</div>
 				<section v-for="group in groups" :key="group.seat">
-					<h3 v-if="dineIn">{{ group.seat ? `Person ${group.seat}` : "Shared" }}<small>{{ $money(group.total) }}</small></h3>
+					<h3 v-if="dineIn">{{ group.seat ? `Person ${group.seat}` : "Shared" }}<small>{{ $money(group.total) }}</small><button v-if="canPayAlone(group)" class="btn small" @click="openBill(group.seat)"><Icon name="card" />Pay</button></h3>
 					<div v-for="line in group.lines" :key="line.name || line.client_id" class="line" :class="[line.status, { draft: line.draft }]">
 						<div v-if="line.draft" class="mini-step">
 							<button :aria-label="`Remove one ${line.item_name}`" @click="change(line, -1)"><Icon :name="line.qty > 1 ? 'minus' : 'trash'" /></button>
@@ -126,14 +126,14 @@
 						</template>
 						<template v-else>
 							<button v-if="hasReady && $can('serve')" class="btn good grow" :disabled="busy" @click="serve"><Icon name="check" />{{ dineIn ? "Mark served" : "Hand over" }}</button>
-							<button v-if="order.items.some((row) => row.status !== 'Cancelled') && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="openBill"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
+							<button v-if="order.items.some((row) => row.status !== 'Cancelled') && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="openBill()"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
 							<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
 						</template>
 					</template>
 				</div>
 				<div v-else-if="order" class="foot-actions">
 					<span class="pill" :class="order.status">{{ order.status }}</span>
-					<button v-if="order.status === 'Completed' && !order.local" class="btn grow" @click="sheet = 'checkout'"><Icon name="orders" />Bills and receipts</button>
+					<button v-if="order.status === 'Completed' && !order.local" class="btn grow" @click="openBill()"><Icon name="orders" />Bills and receipts</button>
 					<button v-if="!dineIn && !order.local && $can('take_order')" class="btn grow" @click="orderAgain"><Icon name="plus" />Order again</button>
 				</div>
 			</footer>
@@ -189,7 +189,7 @@
 			<p>The kitchen screen gets this order when the connection is back. Until then, print the ticket or tell the kitchen.</p>
 			<template #actions><div class="foot-actions"><button class="btn grow" @click="state.kept = null">Close</button><button class="btn primary grow" @click="printKept"><Icon name="print" />Print kitchen ticket</button></div></template>
 		</Sheet>
-		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" @close="closeCheckout" @update="order = $event" />
+		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" :seat="paySeat" @close="closeCheckout" @update="order = $event" />
 
 		<Sheet v-if="usage" title="Sent to the kitchen" subtitle="Recipe stock after this order" @close="usage = null">
 			<table class="data">
@@ -244,7 +244,7 @@ export default {
 			picking: null, // {dish, line} while the dish sheet is open
 			chosen: null,
 			noting: null, // {line, targets, notes} while a note is written
-			sheet: null,
+			paySeat: null, sheet: null,
 			guest: {},
 			usage: null,
 			busy: false,
@@ -416,7 +416,14 @@ export default {
 			state.draft = { order_type, channel, customer_name, phone, address, delivery_mode, delivery_charge, guests: 1, client_id: uid(), again };
 			go("order", "new");
 		},
-		openBill() {
+		/** One guest pays for their own dishes while the others keep eating. */
+		canPayAlone(group) {
+			const order = this.order;
+			if (!order || order.local || order.waiting || order.outline || !state.online || this.cart.length || !this.isOpen || this.groups.length < 2) return false;
+			return can("take_payment") && can("split_bill") && group.lines.some((row) => row.free > 0);
+		},
+		openBill(seat = null) {
+			this.paySeat = seat;
 			this.sheet = this.canPayHere && !state.online ? "offline-pay" : "checkout";
 		},
 		async pickCaptain() {

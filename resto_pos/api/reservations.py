@@ -22,6 +22,15 @@ def get_day(date):
 
 
 @api("reserve")
+def get_book(date):
+	"""The bookings of a day and the tables to show them against."""
+	tables = frappe.get_all(
+		"Resto Table", filters={"disabled": 0}, fields=["name", "floor", "seats"], order_by="name asc"
+	)
+	return {"bookings": get_day(date), "tables": tables}
+
+
+@api("reserve")
 def free_tables(from_time, minutes=None, guests=1, exclude=None):
 	"""Tables that are not booked in the slot, best fit first."""
 	start = get_datetime(from_time)

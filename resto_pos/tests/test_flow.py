@@ -210,6 +210,20 @@ class TestRestaurant(IntegrationTestCase):
 		self.cook(order["name"])
 		self.assertEqual(orders.serve(order["name"])["status"], "Completed")
 
+	def test_checkout_shows_what_each_person_would_pay(self):
+		self.open_shift()
+		order = self.order([{"item": "Cheese Burger", "qty": 1, "seat": 1}, {"item": "Chicken Biryani", "qty": 1, "seat": 2}])
+		checkout = billing.open_checkout(order["name"])
+		self.assertEqual([(row["seat"], row["total"]) for row in checkout["people"]], [(1, 750), (2, 650)])
+		self.assertEqual(checkout["together"], checkout["bills"][0]["total"])
+		bills = billing.split(order["name"], "person")["bills"]
+		self.assertEqual([bill["total"] for bill in bills], [750, 650])
+		# Card and cash in one go, with the change out of the cash.
+		result = self.pay(order["name"], bills[0]["name"], ("Card", 500), ("Cash", 300))
+		self.assertEqual((result["bill"]["status"], result["bill"]["payments"][1]["change"]), ("Paid", 50))
+		self.assertEqual([row["seat"] for row in result["people"]], [2])
+		self.assertEqual(result["together"], 650)
+
 	def test_retries_do_not_double(self):
 		self.open_shift()
 		details = {"order_type": "Take Away", "client_id": frappe.generate_hash()}
@@ -334,6 +348,17 @@ class TestRestaurant(IntegrationTestCase):
 			details={"order_type": "Dine In", "table_no": self.table, "guests": 2}, lines=[], send=0, reservation=name
 		)
 		self.assertEqual(frappe.db.get_value("Resto Reservation", name, "status"), "Seated")
+
+	def test_booking_shows_on_the_floor_and_in_the_book(self):
+		start = add_to_date(now_datetime(), hours=5, as_datetime=True)
+		details = {"customer_name": "Sara", "guests": 2, "table_no": self.table, "from_time": str(start), "minutes": 60}
+		name = reservations.save(details)
+		table = next(row for row in floor.get_floor()["tables"] if row.name == self.table)
+		self.assertEqual((table.reservation.customer_name, table.reservation.guests), ("Sara", 2))
+		self.assertFalse(table.reservation.holding)
+		book = reservations.get_book(str(start.date()))
+		self.assertIn(self.table, [row.name for row in book["tables"]])
+		self.assertEqual([row.table_no for row in book["bookings"] if row.name == name], [self.table])
 
 	def test_move_and_join_tables(self):
 		other, third = self.make_table(), self.make_table()

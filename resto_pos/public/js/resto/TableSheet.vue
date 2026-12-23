@@ -14,8 +14,8 @@
 				</button>
 			</div>
 
-			<div v-if="table.reservation" class="call-out blue">
-				<p><b>{{ table.reservation.customer_name }}</b>, {{ table.reservation.guests }} guests at {{ table.reservation.from_time.slice(11, 16) }}</p>
+			<div v-if="table.reservation" class="call-out plum">
+				<div class="row"><span class="slot">{{ table.reservation.from_time.slice(11, 16) }}</span><span class="grow"><b>{{ table.reservation.customer_name }}</b><small>{{ table.reservation.guests }} guests · {{ untilThen(table.reservation.minutes) }}</small></span></div>
 				<button v-if="$can('take_order') && !table.orders.length" class="btn wide" @click="seat(table.reservation)">Seat this booking</button>
 			</div>
 
@@ -67,6 +67,7 @@
 <script>
 import { attempt, go, state, uid } from "./store";
 import TableShape from "./TableShape.vue";
+import { untilThen } from "./rules";
 
 const letters = (count) => Array.from({ length: count }, (_, index) => String.fromCharCode(65 + index));
 
@@ -104,6 +105,7 @@ export default {
 		this.party = this.freeParts[0] || "";
 	},
 	methods: {
+		untilThen,
 		go,
 		preview(count) {
 			return letters(count).map((party) => ({ party, tone: "free" }));

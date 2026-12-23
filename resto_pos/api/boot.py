@@ -15,6 +15,7 @@ def boot_data():
 	data = {
 		"user": {"name": user.name, "full_name": user.full_name, "image": user.user_image},
 		"capabilities": capabilities(),
+		"desk": user.user_type == "System User",
 		"site": frappe.local.site,
 		"socketio_port": frappe.conf.socketio_port or 9000,
 		"developer_mode": cint(frappe.conf.developer_mode),

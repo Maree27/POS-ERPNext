@@ -16,3 +16,11 @@ export function combosWith(dish) {
 		.filter((row) => row.is_combo && row.available && row.slots[0]?.choices.some((choice) => choice.dish === dish.item))
 		.map((combo) => ({ combo, choice: combo.slots[0].choices.find((choice) => choice.dish === dish.item).name, with: `With ${combo.slots.slice(1).map((slot) => slot.slot.toLowerCase()).join(" and ")}` }));
 }
+
+/** Minutes to a booking in words. */
+export function untilThen(minutes) {
+	const size = Math.abs(minutes);
+	const words = size < 60 ? `${size} min` : `${Math.floor(size / 60)} h${size % 60 ? ` ${size % 60} min` : ""}`;
+	if (minutes < 0) return `${words} late`;
+	return size ? `In ${words}` : "Now";
+}

@@ -1,18 +1,19 @@
 <template>
 	<div class="shell">
-		<nav class="rail" aria-label="Main">
-			<img class="rail-logo" src="/assets/resto_pos/images/logo.svg" alt="" />
-			<button v-for="item in primary" :key="item.view" class="rail-item" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)">
-				<Icon :name="item.icon" /><span>{{ item.label }}</span>
-			</button>
-			<button v-if="extra.length" class="rail-item only-phone" :class="{ on: extra.some((item) => item.view === active) }" @click="more = true">
-				<Icon name="more" /><span>More</span>
-			</button>
-			<button v-for="item in extra" :key="item.view" class="rail-item not-phone" :class="{ on: active === item.view }" @click="open(item.view)">
-				<Icon :name="item.icon" /><span>{{ item.label }}</span>
-			</button>
-			<div class="rail-me not-phone" :class="{ off: !state.online }" :title="state.online ? 'Connected' : 'No connection'"><i aria-hidden="true">{{ initials }}</i><span>{{ boot.user.full_name }}</span></div>
-		</nav>
+		<header class="topbar">
+			<div class="top-name"><img src="/assets/resto_pos/images/logo.svg" alt="" /><span>{{ boot.restaurant_name || "Resto POS" }}</span></div>
+			<nav class="nav" aria-label="Main">
+				<button v-for="item in primary" :key="item.view" class="nav-item" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)"><Icon :name="item.icon" /><span>{{ item.label }}</span></button>
+				<button v-if="extra.length" class="nav-item only-phone" :class="{ on: extra.some((item) => item.view === active) }" @click="more = true"><Icon name="more" /><span>More</span></button>
+				<button v-for="item in extra" :key="item.view" class="nav-item not-phone" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)"><Icon :name="item.icon" /><span>{{ item.label }}</span></button>
+			</nav>
+			<div class="top-side">
+				<div class="top-clock">{{ clockTime }}<small>{{ clockDay }}</small></div>
+				<button class="icon-btn" :aria-label="dark ? 'Light screen' : 'Dark screen'" @click="setTheme(dark ? 'light' : 'dark')"><Icon :name="dark ? 'sun' : 'moon'" /></button>
+				<a v-if="boot.desk" class="btn" href="/desk" aria-label="Go to the ERPNext desk" @click="toDesk"><Icon name="desk" /><span class="desk-word">Desk</span></a>
+				<button class="me" :class="{ off: !state.online }" :title="`${boot.user.full_name}, ${state.online ? 'connected' : 'no connection'}`" :aria-label="`${boot.user.full_name}, settings`" @click="open('settings')">{{ initials }}</button>
+			</div>
+		</header>
 
 		<main class="stage">
 			<div v-if="!state.online || outbox.rows.length" class="strip" :class="stuck.length ? 'bad' : 'warn'" role="status">
@@ -31,6 +32,7 @@
 		<Sheet v-if="more" title="More" @close="more = false">
 			<div class="menu-list">
 				<button v-for="item in extra" :key="item.view" @click="open(item.view)"><Icon :name="item.icon" />{{ item.label }}</button>
+				<a v-if="boot.desk" href="/desk" @click="toDesk"><Icon name="desk" />ERPNext desk</a>
 			</div>
 		</Sheet>
 
@@ -52,7 +54,7 @@
 </template>
 
 <script>
-import { boot, can, go, money, setTheme, startLive, state, tapToast } from "./store";
+import { boot, can, go, money, now, setTheme, startLive, state, tapToast, toDesk } from "./store";
 import { discard, outbox, retry, startOffline } from "./offline";
 import CashView from "./CashView.vue";
 import FloorView from "./FloorView.vue";
@@ -93,6 +95,15 @@ export default {
 		return { KIND, boot, state, outbox, allowed, more: false, showOutbox: false, dropping: null };
 	},
 	computed: {
+		dark() {
+			return this.state.theme === "dark";
+		},
+		clockTime() {
+			return new Date(now.value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		},
+		clockDay() {
+			return new Date(now.value).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+		},
 		initials() {
 			return boot.user.full_name.split(" ").filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
 		},
@@ -139,6 +150,8 @@ export default {
 	methods: {
 		tapToast,
 		retry,
+		setTheme,
+		toDesk,
 		about(row) {
 			const { ref, details, lines, payments } = row.shown;
 			if (payments) return payments.map((pay) => `${pay.mode} ${money(pay.amount)}`).join(", ");

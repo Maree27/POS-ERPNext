@@ -4,7 +4,7 @@
 	"start_url": "/resto",
 	"scope": "/resto",
 	"display": "standalone",
-	"background_color": "#0F3D3E",
-	"theme_color": "#0F3D3E",
+	"background_color": "#FFFFFF",
+	"theme_color": "#0E6F6B",
 	"icons": [{ "src": "/assets/resto_pos/images/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

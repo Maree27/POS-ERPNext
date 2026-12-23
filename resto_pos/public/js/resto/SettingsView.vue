@@ -29,6 +29,7 @@
 				<p class="muted">{{ state.live ? "Live updates are on." : "Live updates are not reachable. Screens refresh every few seconds." }}</p>
 				<p class="muted">{{ state.worker ? "This device can open the POS without a connection." : "To work without a connection, open the POS over https once and leave it open for a minute." }}</p>
 				<p v-if="outbox.rows.length" class="bad">Some orders are still waiting on this device. Stay signed in until they are sent.</p>
+				<a v-if="boot.desk" class="btn" href="/desk" @click="toDesk"><Icon name="desk" />ERPNext desk</a>
 				<button class="btn" @click="logout"><Icon name="leave" />Sign out</button>
 			</section>
 		</div>
@@ -36,7 +37,7 @@
 </template>
 
 <script>
-import { boot, can, go, read, setTheme, state, toast, write } from "./store";
+import { boot, can, go, read, setTheme, state, toast, toDesk, write } from "./store";
 import { askToNotify, canNotify, chime } from "./alerts";
 import { forgetDevice, outbox } from "./offline";
 import SampleData from "./SampleData.vue";
@@ -74,6 +75,7 @@ export default {
 	methods: {
 		go,
 		setTheme,
+		toDesk,
 		async flip(row) {
 			if (row.key === "ready-outside" && !row.on && !(await askToNotify())) return toast("Allow notifications for this site in the browser first.", "bad", 6000);
 			row.on = !row.on;
