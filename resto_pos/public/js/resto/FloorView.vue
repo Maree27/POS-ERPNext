@@ -181,8 +181,10 @@ export default {
 	methods: {
 		go,
 		async load() {
+			const turn = (this.turn = (this.turn || 0) + 1);
 			try {
 				const result = await call("floor.get_floor");
+				if (turn !== this.turn) return; // a newer answer is on its way
 				this.raw = result.tables.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 				this.loadedAt = answeredAt(result);
 				const start = this.raw.find((row) => row.name === this.id);

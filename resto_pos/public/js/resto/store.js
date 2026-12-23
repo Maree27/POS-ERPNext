@@ -100,7 +100,7 @@ export function ageing(seconds, loadedAt) {
 
 // Toasts
 
-/** `more` can hold `open`, an order that a tap goes to, and for food alerts `ready`, the ticket, and its `key`. */
+/** `more` can hold `open`, an order that a tap goes to, and for food alerts `ready`, the order, and the `keys` of its tickets. */
 export function toast(text, tone = "info", ms = 3800, more = {}) {
 	const id = uid();
 	const alerts = state.toasts.filter((row) => row.ready);
@@ -112,7 +112,7 @@ export function toast(text, tone = "info", ms = 3800, more = {}) {
 
 export function tapToast(row) {
 	dismiss(row.id);
-	if (row.key) write("closed-ready", [...read("closed-ready", []), row.key].slice(-200));
+	if (row.keys) write("closed-ready", [...read("closed-ready", []), ...row.keys].slice(-200));
 	if (row.open) go("order", row.open);
 }
 
@@ -172,6 +172,7 @@ export async function call(method, args = {}) {
 		if (KEEP.has(method)) keepAnswer(method, args, body);
 		return body;
 	} catch (error) {
+		if (error.offline || error.failed) behind = true;
 		const kept = error.offline && KEEP.has(method) && keptAnswer(method, args);
 		if (kept) return kept;
 		throw error;
@@ -201,13 +202,24 @@ async function request(method, args) {
 	state.online = true;
 	const body = await response.json().catch(() => ({}));
 	if (response.ok) return body.message;
-	if (response.status === 401 || body.session_expired || body.exc_type === "CSRFTokenError") {
-		location.href = "/login?redirect-to=/resto";
-	}
-	throw new Error(
+	if (response.status === 401 || body.session_expired || body.exc_type === "CSRFTokenError" || otherLogin()) openAgain();
+	const error = new Error(
 		serverMessage(body) ||
 			(response.status === 403 ? "Your role does not allow this." : "Something went wrong. Please try again.")
 	);
+	error.failed = response.status >= 500 || response.status === 429;
+	throw error;
+}
+
+function openAgain() {
+	if (otherLogin()) sessionStorage.setItem("resto:swapped", boot.user.full_name);
+	location.href = "/login?redirect-to=/resto";
+}
+
+/** One browser holds one login. Signing in or out in another tab changes it for this tab too. */
+function otherLogin() {
+	const user = document.cookie.match(/(?:^|; )user_id=([^;]*)/)?.[1];
+	return !!user && decodeURIComponent(user) !== boot.user.name;
 }
 
 /** Like call, but shows the error and resolves to undefined. */
@@ -249,10 +261,15 @@ window.addEventListener("popstate", () => (state.route = parseRoute()));
 window.addEventListener("online", () => (state.online = true));
 window.addEventListener("offline", () => (state.online = false));
 
-// Live updates: a socket when it is reachable, otherwise a light check every few seconds
+// Live updates: a socket shows changes at once, and a light check every few seconds catches all it missed.
+// A socket can be connected and still bring nothing, so the check never stops.
 
+const CHECK_EVERY = 4000;
 const listeners = new Set();
-let revision = null;
+// The page was made at this revision. A change since then is noticed by the first check.
+let revision = boot.revision ?? null;
+// Something could not be loaded, so the screens may show old data although the revision is known.
+let behind = false;
 
 /** Run `fn` when one of `kinds` changes. Bursts are folded into one call. Returns a stop function. */
 export function onChange(kinds, fn, wait = 350) {
@@ -295,8 +312,9 @@ function connect() {
 	socket.on("disconnect", () => (state.live = false));
 	socket.on("connect_error", () => (state.live = false));
 	socket.on("resto_update", (event) => {
-		revision = event.revision;
-		announce(event.kind);
+		// A gap means that other news did not arrive.
+		announce(revision !== null && event.revision > revision + 1 ? null : event.kind);
+		revision = Math.max(revision ?? 0, event.revision);
 		if (event.kind === "ready" && can("ready_alert")) pulse();
 		if (event.kind === "rejected" && can("take_order")) {
 			const place = event.table ? `Table ${event.table}` : `#${event.token}`;
@@ -309,49 +327,68 @@ function connect() {
 
 const READY_STAYS = 15 * 60000;
 
-/** Alerts for food that waits at the pass. They go away by themselves once someone serves it. */
+/** Alerts for food that waits at the pass, one for each order. They go away by themselves once someone serves it. */
 function showReady(tickets) {
-	const waiting = new Set(tickets.map((row) => row.ticket));
-	state.toasts.filter((row) => row.ready && !waiting.has(row.ready)).forEach((row) => dismiss(row.id));
 	const seen = read("seen-ready", []);
 	const closed = read("closed-ready", []);
-	const shown = new Set(state.toasts.map((row) => row.ready));
-	const fresh = tickets.filter((row) => !seen.includes(row.key));
+	const orders = new Map();
 	for (const row of tickets) {
-		// Also after the page was opened again, but without a second sound.
-		if (shown.has(row.ticket) || closed.includes(row.key)) continue;
-		const place = row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}` : `${row.order_type} #${row.token}`;
-		const text = `${place}: ${row.dishes === 1 ? "1 dish" : `${row.dishes} dishes`} ready to ${row.table_no ? "serve" : "hand over"} (${row.station})`;
-		toast(text, "good", READY_STAYS, { open: row.order, ready: row.ticket, key: row.key });
-		if (document.hidden && fresh.includes(row) && read("ready-outside", false)) notifyOutside("Food is ready", text, `/resto/order/${encodeURIComponent(row.order)}`).catch(() => {});
+		if (!closed.includes(row.key)) orders.set(row.order, [...(orders.get(row.order) || []), row]);
 	}
+	const shown = new Map(state.toasts.filter((row) => row.ready).map((row) => [row.ready, row]));
+	for (const [order, row] of shown) if (!orders.has(order)) dismiss(row.id);
+	for (const [order, rows] of orders) {
+		const [row] = rows;
+		const dishes = rows.reduce((sum, other) => sum + other.dishes, 0);
+		const stations = [...new Set(rows.map((other) => other.station))].join(", ");
+		const place = row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}` : `${row.order_type} #${row.token}`;
+		const text = `${place}: ${dishes === 1 ? "1 dish" : `${dishes} dishes`} ready to ${row.table_no ? "serve" : "hand over"} (${stations})`;
+		const before = shown.get(order);
+		if (before?.text === text) continue;
+		if (before) dismiss(before.id);
+		// Also after the page was opened again, but without a second sound.
+		toast(text, "good", READY_STAYS, { open: order, ready: order, keys: rows.map((other) => other.key) });
+		if (document.hidden && rows.some((other) => !seen.includes(other.key)) && read("ready-outside", false)) notifyOutside("Food is ready", text, `/resto/order/${encodeURIComponent(order)}`).catch(() => {});
+	}
+	const fresh = tickets.filter((row) => !seen.includes(row.key));
 	if (!fresh.length) return;
 	write("seen-ready", [...seen, ...fresh.map((row) => row.key)].slice(-200));
 	if (read("ready-sound", true)) chime([988, 1319, 1568]);
 	navigator.vibrate?.([150, 80, 150]);
 }
 
+let checking = false;
+
 async function pulse() {
-	if (document.hidden && !can("ready_alert")) return;
+	if (checking) return;
+	checking = true;
+	const missed = behind;
+	behind = false;
 	try {
 		const result = await call("boot.pulse");
-		if (revision !== null && result.revision !== revision) announce();
+		if (result.user !== boot.user.name) return openAgain();
+		if (missed || (revision !== null && result.revision !== revision)) announce();
 		revision = result.revision;
 		showReady(result.ready || []);
 		if (state.menu && result.menu !== state.menu.revision) loadMenu(true).catch(() => {});
-	} catch {
-		// `call` already marked the app as offline
+	} catch (error) {
+		behind = true;
+		// The check itself does not work, but the screens may still load.
+		if (!error.offline) announce();
+	} finally {
+		checking = false;
 	}
 }
 
 export function startLive() {
 	connect();
-	setInterval(() => {
-		if (!state.live || !state.online) pulse();
-	}, 5000);
-	// Even with a socket, check now and then in case a message was missed while asleep.
-	setInterval(pulse, 45000);
+	setInterval(pulse, CHECK_EVERY);
 	document.addEventListener("visibilitychange", pulse);
+	const before = sessionStorage.getItem("resto:swapped");
+	sessionStorage.removeItem("resto:swapped");
+	if (before && before !== boot.user.full_name) {
+		toast(`This browser is now signed in as ${boot.user.full_name}, not ${before}. Each person needs their own browser, private window or Chrome profile.`, "bad", 20000);
+	}
 	navigator.serviceWorker?.addEventListener("message", (event) => {
 		if (event.data?.type !== "open") return;
 		history.pushState({}, "", event.data.path);

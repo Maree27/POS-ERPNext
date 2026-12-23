@@ -13,6 +13,7 @@ def boot_data():
 	conf = settings()
 	user = frappe.get_cached_doc("User", frappe.session.user)
 	data = {
+		"revision": revision(),
 		"user": {"name": user.name, "full_name": user.full_name, "image": user.user_image},
 		"capabilities": capabilities(),
 		"desk": user.user_type == "System User",
@@ -158,6 +159,7 @@ def pulse():
 	if not capabilities():
 		raise frappe.PermissionError
 	return {
+		"user": frappe.session.user,
 		"revision": revision(),
 		"menu": menu_revision(),
 		"now": str(now_datetime()),

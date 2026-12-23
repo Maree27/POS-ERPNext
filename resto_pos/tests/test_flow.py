@@ -1172,3 +1172,11 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertFalse(can("discount"))
 		with self.assertRaisesRegex(frappe.PermissionError, "switched off"):
 			billing.set_discount(order["name"], "Percent", 5, "Guest waited")
+
+	def test_kitchen_shows_work_before_finished_food(self):
+		"""Old finished tickets must not push new ones off a full board."""
+		first = self.order([{"item": "French Fries", "qty": 1}])
+		self.cook(first["name"])
+		second = self.order([{"item": "French Fries", "qty": 1}], table=self.make_table())
+		board = [ticket.order for ticket in kitchen.get_board()["tickets"]]
+		self.assertLess(board.index(second["name"]), board.index(first["name"]))

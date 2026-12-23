@@ -9,20 +9,20 @@ LIMIT = 200
 
 @api("view_kitchen")
 def get_board(station=None):
-	"""Tickets for the kitchen screen, oldest first."""
+	"""Tickets for the kitchen screen: work to do before finished food, then oldest first."""
 	now = now_datetime()
 	values = {"station": station, "limit": LIMIT, "active": kitchen.ACTIVE}
 	where = """((k.kot_type = 'New' and k.status in %(active)s) or (k.kot_type = 'Cancel' and k.status = 'New'))"""
 	if station:
 		where += " and k.station = %(station)s"
 	tickets = frappe.db.sql(
-		f"""select k.name, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party, k.moved_from,
+		f"""select k.name, k.resto_order as `order`, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party, k.moved_from,
 			k.sent_at, k.started_at, k.ready_at, k.customer_name, k.promised_at, k.offline, o.delivery_mode,
 			u.full_name as captain, o.channel, o.notes as order_notes
 		from `tabResto KOT` k
 		left join `tabUser` u on u.name = k.captain
 		left join `tabResto Order` o on o.name = k.resto_order
-		where {where} order by k.sent_at limit %(limit)s""",
+		where {where} order by k.status = 'Ready', k.sent_at limit %(limit)s""",
 		values,
 		as_dict=True,
 	)

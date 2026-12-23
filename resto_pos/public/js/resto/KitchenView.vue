@@ -13,41 +13,45 @@
 			<button class="btn" :aria-pressed="sound" @click="toggleSound">{{ sound ? "Sound on" : "Sound off" }}</button>
 		</header>
 
+		<div v-if="hidden" class="strip info" role="status"><span>Only {{ station }} is shown here. {{ hidden === 1 ? "1 ticket is" : `${hidden} tickets are` }} waiting at other stations.</span><button class="btn" @click="pick('')">Show all</button></div>
 		<div v-if="!loaded" class="skeleton-grid"><i v-for="n in 6" :key="n"></i></div>
 		<div v-else-if="!tickets.length" class="empty"><h2>All caught up</h2><p>New tickets appear here as soon as they are sent.</p></div>
 		<p v-if="tickets.length >= 200" class="strip warn">Showing the 200 oldest tickets. Pick a station to see fewer.</p>
 		<div v-if="tickets.length" class="kots">
-			<article v-for="kot in tickets" :key="kot.name" class="kot" :class="[kot.kot_type === 'Cancel' ? 'cancel' : 'heat-' + tone(kot), kot.status]">
+			<article v-for="card in cards" :key="card.key" class="kot" :class="[look(card.parts[0]), { Ready: card.parts.every((kot) => kot.status === 'Ready') }]">
 				<header>
 					<div class="grow">
-						<h2>{{ place(kot) }}<small v-if="kot.party && kot.party !== 'A'"> / {{ kot.party }}</small></h2>
-						<p>#{{ kot.token }} · {{ kot.station }} · {{ kot.sent_at }}<template v-if="kot.captain"> · {{ kot.captain }}</template></p>
+						<h2>{{ place(card.parts[0]) }}<small v-if="card.party"> / {{ card.party }}</small></h2>
+						<p>#{{ card.parts[0].token }}<template v-if="card.parts.length === 1"> · {{ card.parts[0].station }} · {{ card.parts[0].sent_at }}</template><template v-if="card.parts[0].captain"> · {{ card.parts[0].captain }}</template></p>
 					</div>
-					<strong class="kot-clock">{{ kot.kot_type === "Cancel" ? "Cancel" : kot.status === "New" ? "New" : $clock(age(kot)) }}</strong>
+					<strong v-if="card.parts.length === 1" class="kot-clock">{{ clockText(card.parts[0]) }}</strong>
 				</header>
-				<p v-if="kot.customer_name || kot.promised_at || kot.offline || kot.moved_from" class="kot-guest"><b v-if="kot.moved_from">Moved from table {{ kot.moved_from }}</b><b v-if="kot.promised_at">Ready by {{ kot.promised_at }}</b><span v-if="kot.customer_name">{{ kot.customer_name }}</span><span v-if="kot.offline">Taken offline</span></p>
-				<p v-if="kot.order_notes" class="kot-note">{{ kot.order_notes }}</p>
-				<ul>
-					<li v-for="line in kot.items" :key="line.name" :class="{ done: line.done, gone: line.cancelled || kot.kot_type === 'Cancel' }">
-						<button :disabled="!canCook || line.cancelled || kot.kot_type === 'Cancel' || kot.status === 'Ready'" :aria-pressed="!!line.done" @click="tick(kot, line)">
-							<b>{{ $qty(line.qty) }}</b>
-							<span class="grow">{{ line.item_name }}<small v-if="line.notes && kot.kot_type !== 'Cancel'" class="cook-note"><Icon name="note" />{{ line.notes }}</small><small v-if="line.addons" class="extra">+ {{ line.addons }}</small><small v-if="line.combo" class="combo">{{ line.combo }}</small><small v-if="line.notes && kot.kot_type === 'Cancel'">{{ line.notes }}</small><small v-if="line.reject_reason">Rejected: {{ line.reject_reason }}</small></span>
-							<small v-if="line.seat" class="seat">P{{ line.seat }}</small>
-							<Icon v-if="line.done" name="check" />
-						</button>
-					</li>
-				</ul>
-				<footer v-if="kot.kot_type === 'Cancel'"><button v-if="canCook" class="btn wide" @click="move(kot, 'Served')">Got it</button></footer>
-				<footer v-else-if="kot.status === 'Ready'">
-					<button v-if="canCook" class="btn" aria-label="Back to cooking" @click="move(kot, 'Preparing')"><Icon name="back" /></button>
-					<button class="btn good grow" @click="move(kot, 'Served')"><Icon name="check" />{{ kot.table_no ? "Served" : "Handed over" }}</button>
-				</footer>
-				<footer v-else-if="canCook">
-					<button v-if="kot.status === 'Preparing'" class="btn" aria-label="Back to new" @click="move(kot, 'New')"><Icon name="back" /></button>
-					<button class="btn danger" @click="startReject(kot)">Reject</button>
-					<button class="btn primary grow" @click="move(kot, kot.status === 'New' ? 'Preparing' : 'Ready')">{{ kot.status === "New" ? "Accept" : "Ready" }}</button>
-				</footer>
-				<footer v-else><span class="pill" :class="kot.status">{{ kot.status === "New" ? "Waiting" : "Cooking" }}</span></footer>
+				<p v-if="card.facts.length" class="kot-guest"><span v-for="text in card.facts" :key="text">{{ text }}</span></p>
+				<p v-if="card.parts[0].order_notes" class="kot-note">{{ card.parts[0].order_notes }}</p>
+				<section v-for="kot in card.parts" :key="kot.name" class="kot-part" :class="look(kot)">
+					<h3 v-if="card.parts.length > 1" class="kot-bar"><span class="grow">{{ kot.station }}<small>{{ kot.sent_at }}</small></span><strong>{{ kot.status === "Ready" ? "Ready" : clockText(kot) }}</strong></h3>
+					<ul>
+						<li v-for="line in kot.items" :key="line.name" :class="{ done: line.done, gone: line.cancelled || kot.kot_type === 'Cancel' }">
+							<button :disabled="!canCook || line.cancelled || kot.kot_type === 'Cancel' || kot.status === 'Ready'" :aria-pressed="!!line.done" @click="tick(kot, line)">
+								<b>{{ $qty(line.qty) }}</b>
+								<span class="grow">{{ line.item_name }}<small v-if="line.notes && kot.kot_type !== 'Cancel'" class="cook-note"><Icon name="note" />{{ line.notes }}</small><small v-if="line.addons" class="extra">+ {{ line.addons }}</small><small v-if="line.combo" class="combo">{{ line.combo }}</small><small v-if="line.notes && kot.kot_type === 'Cancel'">{{ line.notes }}</small><small v-if="line.reject_reason">Rejected: {{ line.reject_reason }}</small></span>
+								<small v-if="line.seat" class="seat">P{{ line.seat }}</small>
+								<Icon v-if="line.done" name="check" />
+							</button>
+						</li>
+					</ul>
+					<footer v-if="kot.kot_type === 'Cancel'"><button v-if="canCook" class="btn wide" @click="move(kot, 'Served')">Got it</button></footer>
+					<footer v-else-if="kot.status === 'Ready'">
+						<button v-if="canCook" class="btn" aria-label="Back to cooking" @click="move(kot, 'Preparing')"><Icon name="back" /></button>
+						<button class="btn good grow" @click="move(kot, 'Served')"><Icon name="check" />{{ kot.table_no ? "Served" : "Handed over" }}</button>
+					</footer>
+					<footer v-else-if="canCook">
+						<button v-if="kot.status === 'Preparing'" class="btn" aria-label="Back to new" @click="move(kot, 'New')"><Icon name="back" /></button>
+						<button class="btn danger" @click="startReject(kot)">Reject</button>
+						<button class="btn primary grow" @click="move(kot, kot.status === 'New' ? 'Preparing' : 'Ready')">{{ kot.status === "New" ? "Accept" : "Ready" }}</button>
+					</footer>
+					<footer v-else><span class="pill" :class="kot.status">{{ kot.status === "New" ? "Waiting" : "Cooking" }}</span></footer>
+				</section>
 			</article>
 		</div>
 
@@ -82,7 +86,8 @@ export default {
 	data() {
 		return {
 			stations: boot.stations,
-			station: read("station", ""),
+			// A station that was renamed or removed would hide every ticket.
+			station: boot.stations.some((row) => row.name === read("station")) ? read("station") : "",
 			board: [],
 			counts: [],
 			loaded: false,
@@ -101,6 +106,23 @@ export default {
 		tickets() {
 			// New tickets wait for an answer, so they come first. Then late food, and finished food last
 			return [...this.board].sort((a, b) => (b.kot_type === "Cancel") - (a.kot_type === "Cancel") || RANK[a.status] - RANK[b.status] || (b.age ?? -1) - (a.age ?? -1) || b.waited - a.waited);
+		},
+		/** One card for each order, so a table shows once with a part for every station and round. */
+		cards() {
+			const orders = new Map();
+			for (const kot of this.tickets) orders.set(kot.order, [...(orders.get(kot.order) || []), kot]);
+			const cards = [...orders].map(([key, parts]) => ({ key, parts, table: parts[0].table_no }));
+			for (const card of cards) {
+				const [{ party, promised_at, customer_name }] = card.parts;
+				const shared = card.table && cards.some((other) => other !== card && other.table === card.table);
+				card.party = party && (shared || party !== "A") ? party : "";
+				const moved = card.parts.find((kot) => kot.moved_from)?.moved_from;
+				card.facts = [moved && `Moved from table ${moved}`, promised_at && `Ready by ${promised_at}`, customer_name, card.parts.some((kot) => kot.offline) && "Taken offline"].filter(Boolean);
+			}
+			return cards;
+		},
+		hidden() {
+			return this.station ? this.count("") - this.count(this.station) : 0;
 		},
 		limits() {
 			const own = this.stations.find((row) => row.name === this.station) || {};
@@ -121,8 +143,10 @@ export default {
 			this.load();
 		},
 		async load() {
+			const turn = (this.turn = (this.turn || 0) + 1);
 			try {
 				const result = await call("kitchen.get_board", { station: this.station || null });
+				if (turn !== this.turn) return; // a newer answer is on its way
 				const known = new Set(this.board.map((row) => row.name));
 				if (this.loaded && this.sound && result.tickets.some((row) => !known.has(row.name))) chime();
 				Object.assign(this, { board: result.tickets, counts: result.counts, loaded: true, loadedAt: answeredAt(result) });
@@ -135,6 +159,12 @@ export default {
 		},
 		age(kot) {
 			return kot.took ?? ageing(kot.age ?? 0, this.loadedAt);
+		},
+		look(kot) {
+			return kot.kot_type === "Cancel" ? "cancel" : "heat-" + this.tone(kot);
+		},
+		clockText(kot) {
+			return kot.kot_type === "Cancel" ? "Cancel" : kot.status === "New" ? "New" : this.$clock(this.age(kot));
 		},
 		tone(kot) {
 			return kot.status === "New" ? "new" : heat(this.age(kot), kot.station);
