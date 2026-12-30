@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, cstr, flt
 
-from resto_pos import billing, choices, kitchen, orders, reporting, shifts
+from resto_pos import billing, choices, kitchen, orders, reporting, returns, shifts
 from resto_pos.permissions import can, left_out, matrix, require
 from resto_pos.utils import api, business_date, day_bounds, now_datetime, parse, seconds_since
 
@@ -16,6 +16,7 @@ def view(order, usage=None, tickets=None):
 	full_names = dict(
 		frappe.get_all("User", filters={"name": ["in", list(names) or [""]]}, fields=["name", "full_name"], as_list=True)
 	)
+	came_back = returns.returned_dishes(order)
 	return {
 		"name": order.name,
 		"token": order.token,
@@ -63,6 +64,7 @@ def view(order, usage=None, tickets=None):
 				"rejected": row.rejected,
 				"free": orders.free_qty(row),
 				"paid": row.paid_qty,
+				"returned": came_back.get(row.name, 0),
 				"details": choices.details(order, row),
 				"parts": [
 					{
@@ -231,7 +233,7 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 	if state != "open" and not cint(start):
 		summary = frappe.db.sql(
 			f"""select count(*) as orders, coalesce(sum(if(o.status = 'Completed',
-					(select sum(b.total) from `tabResto Bill` b where b.resto_order = o.name), 0)), 0) as total,
+					(select sum(b.total) from `tabResto Bill` b where b.resto_order = o.name and b.status != 'Refunded'), 0)), 0) as total,
 				coalesce(sum(o.status = 'Cancelled'), 0) as cancelled
 			from `tabResto Order` o where {where}""",
 			values,

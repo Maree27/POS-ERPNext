@@ -54,7 +54,7 @@
 				<span class="muted">#{{ row.token }}<template v-if="row.customer_name"> · {{ row.customer_name }}</template><template v-if="row.phone"> · {{ row.phone }}</template><template v-if="row.channel_ref"> · {{ row.channel_ref }}</template></span>
 				<span v-if="row.promised_at && when === 'open'" :class="row.promised_in < 0 ? 'bad' : ''"><b>Ready by {{ row.promised_at.slice(11, 16) }}</b><template v-if="row.promised_in < 0">, late</template></span>
 				<span class="order-top">
-					<span><span class="pill" :class="row.status.replace(' ', '')">{{ row.status }}</span> <span v-if="row.payment_status !== 'Unpaid' && row.status !== 'Completed'" class="pill Paid">{{ row.payment_status }}</span></span>
+					<span><span class="pill" :class="row.status.replace(' ', '')">{{ row.status }}</span> <span v-if="row.returned" class="pill Cancelled">Returned {{ $money(row.returned) }}</span> <span v-if="row.payment_status !== 'Unpaid' && row.status !== 'Completed'" class="pill Paid">{{ row.payment_status }}</span></span>
 					<b>{{ $money(row.total) }}</b>
 				</span>
 				<small class="muted">{{ $qty(row.dishes) }} {{ row.dishes == 1 ? "dish" : "dishes" }} · {{ when === "open" ? `opened ${$clock(age(row))} ago` : row.opened_at }}<template v-if="row.cancel_reason"> · {{ row.cancel_reason }}</template></small>

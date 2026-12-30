@@ -424,6 +424,138 @@ class TestRestaurant(IntegrationTestCase):
 		note = frappe.db.get_value("Resto Bill", bill, "credit_note")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", note, ["is_return", "grand_total"]), (1, -960))
 
+	def finished(self, lines, *payments, **details):
+		"""A paid take away order that was handed over."""
+		order = self.order(lines, order_type="Take Away", table_no=None, **details)
+		bill = billing.open_checkout(order["name"])["bills"][0]
+		self.pay(order["name"], bill["name"], *(payments or [("Cash", bill["total"])]))
+		self.finish(order["name"])
+		self.assertEqual(frappe.db.get_value("Resto Order", order["name"], "status"), "Completed")
+		return order["name"]
+
+	def picks(self, order, **wanted):
+		return [
+			{"bill": bill["name"], "line": line["name"], "qty": wanted[key], "of": line["qty"]}
+			for bill in billing.get_return(order)["bills"]
+			for line in bill["items"]
+			for key in wanted
+			if line["item_name"].endswith(key)
+		]
+
+	def test_return_of_one_dish(self):
+		patties = lambda: stock.on_hand(["Beef Patty"])["Beef Patty"]  # noqa: E731
+		before = patties()
+		order = self.finished([{"item": "Cheese Burger", "qty": 2}, {"item": "Iced Latte", "qty": 1}], ("Card", 1000), ("Cash", 980))
+		invoicing.book(order)
+		sold = frappe.db.get_value("Resto Bill", {"resto_order": order}, "invoice")
+		self.assertEqual(patties(), before - 2)
+		self.as_user("captain")
+		with self.assertRaises(frappe.PermissionError):
+			billing.get_return(order)
+		self.as_user("cashier")
+		expected = lambda: shifts.view(frappe.get_doc("Resto Shift", self.open_shift()["name"]))["expected"]  # noqa: E731
+		money = expected()
+		picks = self.picks(order, Burger=1)
+		self.assertEqual(billing.preview_return(picks)["total"], 750)
+		with self.assertRaises(frappe.ValidationError):
+			billing.return_items(order, picks, " ")
+		result = billing.return_items(order, picks, "Food was cold", "Card")
+		self.assertEqual([(row["mode"], row["amount"]) for row in result["returned"][0]["payments"]], [("Card", 750)])
+		self.assertEqual((expected()["Card"], expected()["Cash"]), (money["Card"] - 750, money["Cash"]))
+		self.assertEqual(patties(), before - 1)
+		self.assertEqual((result["order"]["totals"]["total"], result["order"]["totals"]["returned"]), (1230, 750))
+		self.assertEqual({row["item"]: row["returned"] for row in result["order"]["items"]}, {"Cheese Burger": 1, "Iced Latte": 0})
+		# A repeated request gives nothing back twice.
+		with self.assertRaises(frappe.ValidationError):
+			billing.return_items(order, picks, "Food was cold", "Card")
+		invoicing.book(order)
+		# Later the rest comes back too.
+		billing.return_items(order, self.picks(order, Burger=1, Latte=1), "Not happy")
+		invoicing.book(order)
+		invoicing.book(order)
+		self.assertEqual(patties(), before)
+		stock.post_usage()
+		frappe.set_user("Administrator")
+		self.assertEqual(patties(), before)
+		notes = frappe.get_all("Sales Invoice", {"return_against": sold, "docstatus": 1}, ["name", "grand_total", "outstanding_amount"], order_by="creation")
+		self.assertEqual(sorted(row.grand_total for row in notes), [-1230, -750])
+		self.assertEqual([row.outstanding_amount for row in notes], [0, 0])
+		row = next(row for row in orders.list_orders(state="closed")["orders"] if row.name == order)
+		self.assertEqual((row.total, row.returned), (0, 1980))
+
+	def test_return_with_discount_service_and_rounding(self):
+		company = frappe.get_cached_doc("Company", frappe.get_cached_doc("POS Profile", settings().pos_profile).company)
+		account = frappe.db.get_value("Account", {"company": company.name, "account_type": "Tax", "is_group": 0})
+		income = frappe.db.get_value("Account", {"company": company.name, "root_type": "Income", "is_group": 0})
+		conf = frappe.get_single("Resto Settings")
+		conf.update({"service_charge_percent": 7.5, "service_charge_account": income, "round_total_to": 5})
+		conf.save()
+		for inclusive in (0, 1):
+			tax = {"charge_type": "On Net Total", "account_head": account, "description": "GST", "rate": 13, "included_in_print_rate": inclusive}
+			template = frappe.get_doc(
+				{"doctype": "Sales Taxes and Charges Template", "title": frappe.generate_hash(length=8), "company": company.name, "taxes": [tax]}
+			).insert()
+			pos = frappe.get_doc("POS Profile", settings().pos_profile)
+			pos.taxes_and_charges = template.name
+			pos.save()
+			order = self.order([{"item": "Cheese Burger", "qty": 3, "seat": 1}, {"item": "Iced Latte", "qty": 1, "seat": 2}], table=self.make_table())
+			burger = next(row["name"] for row in order["items"] if row["item"] == "Cheese Burger")
+			billing.set_dish_discount(order["name"], burger, 10, "Cold")
+			billing.set_discount(order["name"], "Percent", 7, "Regular guest")
+			bills = billing.split(order["name"], "person")["bills"]
+			for bill in bills:
+				self.pay(order["name"], bill["name"], ("Card", bill["total"]))
+			self.finish(order["name"])
+			invoicing.book(order["name"])
+			# The tax rate changes before the guest comes back.
+			frappe.db.set_value("Sales Taxes and Charges", {"parent": template.name}, "rate", 20)
+			frappe.clear_document_cache("Sales Taxes and Charges Template", template.name)
+			for _again in range(2):
+				back = billing.return_items(order["name"], self.picks(order["name"], Burger=1), "Cold")["returned"][0]
+				self.assertEqual(back["total"] % 5, 0)
+				invoicing.book(order["name"])
+			billing.return_items(order["name"], self.picks(order["name"], Burger=1, Latte=1), "Cold")
+			invoicing.book(order["name"])
+			sold = self.invoice_of(bills[0])
+			notes = frappe.get_all("Sales Invoice", {"return_against": sold, "docstatus": 1}, ["grand_total", "outstanding_amount"])
+			self.assertEqual(len(notes), 4)
+			self.assertEqual(sum(row.grand_total for row in notes), -sum(bill["total"] for bill in bills))
+			self.assertFalse(any(row.outstanding_amount for row in notes))
+			self.assertFalse(frappe.db.exists("Resto Bill", {"resto_order": order["name"], "invoice_status": ["!=", "Created"]}))
+
+	def test_return_before_booking_and_on_open_orders(self):
+		order = self.finished([{"item": "Cheese Burger", "qty": 2}])
+		billing.return_items(order, self.picks(order, Burger=1), "Cold")
+		invoicing.book(order)
+		names = frappe.get_all("Sales Invoice", {"resto_order": order}, ["grand_total", "is_return"])
+		self.assertEqual([(row.grand_total, row.is_return) for row in names], [(750, 0)])
+		waiting = self.order([{"item": "Cheese Burger", "qty": 1}])
+		bill = billing.open_checkout(waiting["name"])["bills"][0]
+		self.pay(waiting["name"], bill["name"], ("Cash", 750))
+		with self.assertRaises(frappe.ValidationError):
+			billing.return_items(waiting["name"], self.picks(waiting["name"], Burger=1), "Cold")
+
+	def test_return_in_the_next_shift(self):
+		self.close_every_shift()
+		frappe.db.sql("update `tabResto Shift` set entry_status = ''")
+		frappe.db.sql("update `tabPOS Opening Entry` set status = 'Closed' where status = 'Open'")
+		close = lambda name: shifts.close_shift(name, shifts.view(frappe.get_doc("Resto Shift", name))["expected"])  # noqa: E731
+		first = self.open_shift()["name"]
+		order = self.finished([{"item": "Iced Latte", "qty": 2}])
+		invoicing.book(order)
+		close(first)
+		shift_entries.sync()
+		with self.assertRaises(frappe.ValidationError):
+			billing.return_items(order, self.picks(order, Latte=1), "Cold")
+		second = self.open_shift()["name"]
+		billing.return_items(order, self.picks(order, Latte=1), "Cold")
+		invoicing.book(order)
+		close(second)
+		shift_entries.sync()
+		closings = [frappe.db.get_value("Resto Shift", name, ["closing_entry", "entry_error"]) for name in (first, second)]
+		self.assertEqual([error for _entry, error in closings], [None, None])
+		self.assertEqual([frappe.db.get_value("POS Closing Entry", entry, "grand_total") for entry, _error in closings], [960, -480])
+
 	def test_roles(self):
 		order = self.order([{"item": "French Fries", "qty": 1}])
 		self.as_user("captain")

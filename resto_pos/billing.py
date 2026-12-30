@@ -109,8 +109,27 @@ def fixed_bills(names):
 	return {row.resto_order: row for row in rows}
 
 
+def closed_bills(names):
+	"""{order: amounts} of finished orders: what guests paid and kept, and what was returned later."""
+	if not names:
+		return {}
+	rows = frappe.db.sql(
+		f"""select b.resto_order, {", ".join(f"sum(if(b.status = 'Refunded', 0, b.{field})) as {field}" for field in FIXED)},
+			sum(if(b.status = 'Refunded' and b.refunded_at >= o.closed_at, b.paid, 0)) as returned
+		from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		where b.resto_order in %s group by b.resto_order""",
+		[names],
+		as_dict=True,
+	)
+	return {row.resto_order: row for row in rows}
+
+
 def order_totals(order, fixed=None):
 	"""What the whole order comes to: the bills that stand, and the rest at the order's own discount."""
+	if order.status == "Completed":
+		billed = closed_bills([order.name]).get(order.name)
+		if billed:
+			return {field: money(billed[field]) for field in (*FIXED, "returned")}
 	if fixed is None:
 		fixed = fixed_bills([order.name])
 	billed = fixed.get(order.name)
@@ -132,17 +151,11 @@ def show_payable(rows):
 	A completed order shows what was billed, so a later change of tax or service charge leaves it alone.
 	"""
 	closed = [row.name for row in rows if row.status == "Completed"]
-	billed = {}
-	if closed:
-		billed = dict(
-			frappe.db.sql(
-				"select resto_order, sum(total) from `tabResto Bill` where resto_order in %s group by resto_order",
-				[closed],
-			)
-		)
+	billed = closed_bills(closed)
 	fixed = fixed_bills([row.name for row in rows if row.name not in billed])
 	for row in rows:
-		row.total = flt(billed[row.name]) if row.name in billed else order_totals(row, fixed)["total"]
+		row.total = flt(billed[row.name].total) if row.name in billed else order_totals(row, fixed)["total"]
+		row.returned = flt(billed[row.name].returned) if row.name in billed else 0
 		for field in ("discount_type", "discount_value", "item_discount", "delivery_charge"):
 			row.pop(field, None)
 	return rows
@@ -525,7 +538,7 @@ def refund(bill_name, reason):
 	"""Give back everything paid on a bill. The money leaves the drawer of the person refunding.
 
 	While the order is still open its dishes can be billed again, for example without the one the
-	kitchen turned down.
+	kitchen turned down. On a finished order this is a return, so the ingredients go back too.
 	"""
 	order = lock("Resto Order", frappe.db.get_value("Resto Bill", bill_name, "resto_order"))
 	bill = lock("Resto Bill", bill_name)
@@ -535,6 +548,11 @@ def refund(bill_name, reason):
 		frappe.throw(_("Enter a reason for the refund."))
 	if order.status in orders.OPEN:
 		release_dishes(order, bill)
+	elif order.status == "Completed" and bill.status == "Paid":
+		from resto_pos import returns
+
+		picks = [{"bill": bill.name, "line": line.name, "qty": line.qty} for line in bill.items]
+		return returns.give_back(order, picks, reason)[0]
 	bill.update(
 		{
 			"status": "Refunded",

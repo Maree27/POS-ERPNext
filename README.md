@@ -145,7 +145,8 @@ These are the standard permissions. A manager can change them under Settings, Pe
 | Open and close the shift | | | ✓ | ✓ | |
 | Look up all previous orders | | ✓ | ✓ | ✓ | |
 | Discount | | up to the limit | ✓ | ✓ | |
-| Refund, approve shifts, reports | | | ✓ | ✓ | |
+| Return dishes of a previous order, refund a bill | | ✓ | ✓ | ✓ | |
+| Approve shifts, reports | | | ✓ | ✓ | |
 | Accept, reject and cook tickets | | | | ✓ | ✓ |
 | Cancel dishes already sent to the kitchen | | | | ✓ | |
 | Floor plan, staff, settings, stock changes | | | | ✓ | |
@@ -158,11 +159,13 @@ Each device must open `/resto` once with a connection, after signing in. The sit
 
 Without a connection a device can take new orders, add dishes, take payment for a whole bill in cash and card, and mark food as handed over. Everything waits on that device and is sent when the connection is back. Sending twice never doubles an order or a payment. If the server refuses something, for example because another device already took the payment, it stays on the device under "Fix now".
 
-These need a connection: splitting a bill, discounts, refunds, joining or splitting tables, opening or closing a shift, and the kitchen screen. Devices do not see each other's offline orders, so print the kitchen ticket or tell the kitchen. Do not clear the browser data while something is waiting.
+These need a connection: splitting a bill, discounts, returns and refunds, joining or splitting tables, opening or closing a shift, and the kitchen screen. Devices do not see each other's offline orders, so print the kitchen ticket or tell the kitchen. Do not clear the browser data while something is waiting.
 
 ## How sales reach ERPNext
 
 Paying a bill marks it paid at once. When everybody at the table has paid, a background job creates and submits one Sales Invoice for the order. It carries the order number, and its payments show which guest paid what. Dishes ordered after everybody has paid go on a second invoice with the same order number. If some guests still owe money six hours later, what was paid is booked without them. A refund makes a credit note for that guest only.
+
+**Returns:** open a finished order under Orders, Previous, and press Return dishes. Staff choose the dishes, a reason and how the money goes back. ERPNext gets a credit note against the original Sales Invoice, and the ingredients of the returned dishes go back to stock. A shift must be open, and the money leaves that shift. The delivery charge is only given back when the whole bill comes back.
 
 A discount can be on the full bill, on the bill of one guest, or a percentage off one dish. The cashier limit counts all of them together. On the invoice, a dish discount is on the line of the dish and the rest is the additional discount.
 

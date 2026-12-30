@@ -40,6 +40,7 @@
   "refunded_by",
   "refund_reason",
   "refund_shift",
+  "return_of",
   "credit_note"
  ],
  "fields": [
@@ -251,6 +252,16 @@
    "search_index": 1
   },
   {
+   "description": "The paid bill that these returned dishes were on.",
+   "fieldname": "return_of",
+   "fieldtype": "Link",
+   "label": "Returned From",
+   "no_copy": 1,
+   "options": "Resto Bill",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "credit_note",
    "fieldtype": "Link",
    "label": "Credit Note",
@@ -260,7 +271,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-30 07:40:00.000000",
+ "modified": "2026-12-30 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Bill",

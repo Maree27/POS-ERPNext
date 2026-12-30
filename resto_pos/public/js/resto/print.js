@@ -138,7 +138,7 @@ const paidRows = (bill) => bill.payments.map((pay) => pair(pay.payer ? `${pay.mo
 export function printBill(order, bill, taxes = []) {
 	const left = bill.payments.length ? Math.max(0, Math.round((bill.total - (bill.paid ?? bill.total)) * 100) / 100) : bill.total;
 	const state = bill.status === "Refunded" ? "Refunded" : left > 0 || !bill.payments.length ? "Not paid yet" : "Paid";
-	printHtml(`${top(order, [["Bill for", bill.label], ["Date", bill.paid_at || stamp()], ["Cashier", bill.cashier]])}
+	printHtml(`${top(order, [["Bill for", bill.label], ["Date", bill.paid_at || stamp()], ["Cashier", bill.cashier], ["Returned", bill.refunded_at], ["Returned to", bill.refunded_by], ["Reason", bill.refund_reason]])}
 		${dishTable(dishRows(bill.items))}${sums([bill], taxes)}
 		${bill.payments.length ? `<table>${paidRows(bill)}${pair("Left to pay", plain(left), left > 0)}</table>` : ""}
 		<p class="paid">${bill.total || bill.status !== "Paid" ? state : "Paid"}</p>

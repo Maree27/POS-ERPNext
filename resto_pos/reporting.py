@@ -152,7 +152,7 @@ def payment_modes(values):
 		column("net", _("Net"), "Currency"),
 	], rows(
 		"""
-		select p.mode_of_payment as mode, count(*) as payments, sum(p.amount) as amount,
+		select p.mode_of_payment as mode, sum(b.return_of is null or b.return_of = '') as payments, sum(p.amount) as amount,
 			sum(if(b.status = 'Refunded', p.amount, 0)) as refunded,
 			sum(if(b.status = 'Refunded', 0, p.amount)) as net
 		from `tabResto Bill` b
@@ -560,9 +560,13 @@ def discounts_refunds(values):
 			) d on d.parent = b.name
 			where b.status = 'Paid' and b.discount > 0 and b.business_date between %(start)s and %(end)s
 			union all
-			select b.business_date, 'Refund', b.token, b.name, b.total, b.paid, b.refund_reason, b.refunded_by
+			select date(b.refunded_at), 'Refund', b.token, b.name, b.total, b.paid,
+				concat(b.refund_reason, ' (', (
+					select group_concat(concat(cast(i.qty as signed), '× ', i.item_name) order by i.idx separator ', ')
+					from `tabResto Bill Item` i where i.parent = b.name
+				), ')'), b.refunded_by
 			from `tabResto Bill` b
-			where b.status = 'Refunded' and b.business_date between %(start)s and %(end)s
+			where b.status = 'Refunded' and b.refunded_at >= %(since)s and b.refunded_at < %(until)s
 		) d left join `tabUser` u on u.name = d.user order by d.business_date desc, d.token desc limit 5000""",
 		values,
 	)

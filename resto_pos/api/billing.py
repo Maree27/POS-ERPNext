@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import cint, get_datetime
 
-from resto_pos import billing, orders
+from resto_pos import billing, orders, returns
 from resto_pos.api.orders import ticket_view, view
 from resto_pos.permissions import capabilities
 from resto_pos.utils import api, notify, parse, profile
@@ -27,8 +27,13 @@ def bill_view(bill):
 		"paid_at": str(get_datetime(bill.paid_at))[:16] if bill.paid_at else None,
 		"cashier": frappe.get_cached_value("User", bill.cashier, "full_name") if bill.cashier else None,
 		"invoice": bill.invoice,
+		"credit_note": bill.credit_note,
+		"refunded_at": str(get_datetime(bill.refunded_at))[:16] if bill.refunded_at else None,
+		"refunded_by": frappe.get_cached_value("User", bill.refunded_by, "full_name") if bill.refunded_by else None,
+		"refund_reason": bill.refund_reason,
 		"items": [
 			{
+				"name": row.name,
 				"row": row.order_item,
 				"item_name": row.item_name,
 				"seat": row.seat,
@@ -129,6 +134,33 @@ def close_free_bill(order, bill):
 @api("refund", write=True)
 def refund(bill, reason):
 	return bill_view(billing.refund(bill, reason))
+
+
+@api("refund")
+def get_return(order):
+	"""The paid bills of a finished order, to choose what comes back."""
+	document = frappe.get_doc("Resto Order", order)
+	return {"bills": [bill_view(bill) for bill in billing.bills_of(document.name) if bill.status == "Paid"]}
+
+
+@api("refund")
+def preview_return(picks):
+	"""What the guest gets back for these dishes. picks: [{bill, line, qty, of}]"""
+	by_bill = {}
+	for pick in parse(picks, []):
+		by_bill.setdefault(pick["bill"], []).append(pick)
+	total = 0
+	for name, chosen in by_bill.items():
+		bill = frappe.get_doc("Resto Bill", name)
+		total += returns.share_of(bill, returns.chosen(bill, chosen))["total"]
+	return {"total": total}
+
+
+@api("refund", write=True)
+def return_items(order, picks, reason, mode=None):
+	document = orders.load(order, allow_closed=True)
+	made = returns.give_back(document, parse(picks, []), reason, mode)
+	return {**checkout_view(document), "returned": [bill_view(bill) for bill in made]}
 
 
 @api("view_reports")

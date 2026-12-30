@@ -360,12 +360,19 @@ def make_credit_note(bill):
 		note.insert()
 		note.submit()
 		return note.name
-	sold = frappe.get_all(
-		"Sales Invoice Item",
-		{"parent": bill.invoice, "resto_bill_item": ["in", [line.name for line in bill.items]]},
-		pluck="name",
+	quantities = {line.invoice_line or line.name: flt(line.qty) for line in bill.items}
+	sold = dict(
+		frappe.get_all(
+			"Sales Invoice Item",
+			{"parent": bill.invoice, "resto_bill_item": ["in", list(quantities)]},
+			["name", "resto_bill_item"],
+			as_list=True,
+		)
 	)
 	note.set("items", [item for item in note.items if item.sales_invoice_item in sold])
+	for item in note.items:
+		item.qty = -quantities[sold[item.sales_invoice_item]]
+		item.stock_qty = item.qty * flt(item.conversion_factor or 1)
 	pos = profile()
 	# The tax of the day the guest paid, also when it changed since.
 	taxes = [

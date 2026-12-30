@@ -98,6 +98,7 @@
 						</div>
 						<div class="line-end">
 							<b>{{ $money(line.amount - (line.discount || 0)) }}</b>
+							<small v-if="line.returned" class="bad">{{ $qty(line.returned) }} returned</small>
 							<small v-if="line.discount" class="good">{{ $qty(line.discount_percent) }}% off</small>
 							<span v-if="!line.draft" class="pill" :class="line.status">{{ line.waiting ? "On this device" : line.rejected ? "Rejected" : line.paid >= line.qty && line.status !== "Cancelled" ? "Paid" : LABEL[line.status] }}</span>
 						</div>
@@ -113,6 +114,7 @@
 						<div v-if="order.totals.delivery_charge"><dt>Delivery</dt><dd>{{ $money(order.totals.delivery_charge) }}</dd></div>
 						<div v-if="order.totals.tax"><dt>Tax</dt><dd>{{ $money(order.totals.tax) }}</dd></div>
 					</template>
+					<div v-if="order?.totals.returned" class="bad"><dt>Returned</dt><dd>{{ $money(order.totals.returned) }}</dd></div>
 					<div class="sum"><dt>{{ cart.length ? "Dishes so far" : "Total" }}</dt><dd>{{ $money(grandTotal) }}</dd></div>
 				</dl>
 				<div v-if="isOpen" class="foot-actions">
@@ -135,9 +137,10 @@
 						<button v-if="cooked && !order.local && !order.waiting" class="btn wide" @click="reprint"><Icon name="print" />Print kitchen ticket</button>
 					</template>
 				</div>
-				<div v-else-if="order" class="foot-actions">
+				<div v-else-if="order" class="foot-actions closed">
 					<span class="pill" :class="order.status">{{ order.status }}</span>
 					<button v-if="order.status === 'Completed' && !order.local" class="btn grow" @click="openBill()"><Icon name="orders" />Bills and receipts</button>
+					<button v-if="canReturn" class="btn grow" @click="sheet = 'return'"><Icon name="back" />Return dishes</button>
 					<button v-if="!dineIn && !order.local && $can('take_order')" class="btn grow" @click="orderAgain"><Icon name="plus" />Order again</button>
 				</div>
 			</footer>
@@ -199,7 +202,8 @@
 			<p>The kitchen screen gets this order when the connection is back. Until then, print the ticket or tell the kitchen.</p>
 			<template #actions><div class="foot-actions"><button class="btn grow" @click="state.kept = null">Close</button><button class="btn primary grow" @click="printKept"><Icon name="print" />Print kitchen ticket</button></div></template>
 		</Sheet>
-		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" :seat="paySeat" @close="closeCheckout" @update="order = $event" />
+		<CheckoutSheet v-if="sheet === 'checkout'" :order="order" :seat="paySeat" @close="closeCheckout" @update="order = $event" @return="sheet = 'return'" />
+		<ReturnSheet v-if="sheet === 'return'" :order="order" @close="sheet = null" @done="order = $event" />
 
 		<Sheet v-if="usage" title="Sent to the kitchen" subtitle="Recipe stock after this order" @close="usage = null">
 			<table class="data">
@@ -229,6 +233,7 @@ import MoveSheet from "./MoveSheet.vue";
 import NoteField from "./NoteField.vue";
 import OfflinePay from "./OfflinePay.vue";
 import ReasonForm from "./ReasonForm.vue";
+import ReturnSheet from "./ReturnSheet.vue";
 import SeatMove from "./SeatMove.vue";
 
 // Dishes drawn at first, and added each time the list is scrolled to its end.
@@ -238,7 +243,7 @@ const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
 
 export default {
-	components: { CheckoutSheet, DiscountForm, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm, SeatMove },
+	components: { CheckoutSheet, DiscountForm, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm, ReturnSheet, SeatMove },
 	props: { id: String },
 	data() {
 		return {
@@ -292,6 +297,9 @@ export default {
 		},
 		canMove() {
 			return this.order && this.dineIn && this.isOpen && !this.order.local && !this.order.outline && can("move_order");
+		},
+		canReturn() {
+			return this.order?.status === "Completed" && !this.order.local && can("refund") && this.order.items.some((row) => row.paid > (row.returned || 0));
 		},
 		openFor() {
 			return ageing(this.order.open_seconds, this.loadedAt);

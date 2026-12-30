@@ -63,7 +63,7 @@ def report(shift):
 		require("approve_shift")
 	bills = frappe.db.sql(
 		"""select b.name, b.token, b.label, b.order_type, b.table_no, b.total, b.discount, b.tax,
-			b.service_charge, b.delivery_charge, b.status, b.resto_order, sum(p.amount) as taken
+			b.service_charge, b.delivery_charge, b.status, b.return_of, b.resto_order, sum(p.amount) as taken
 		from `tabResto Bill` b join `tabResto Bill Payment` p on p.parent = b.name
 		where p.shift = %s group by b.name order by min(p.paid_at)""",
 		shift,
@@ -72,7 +72,7 @@ def report(shift):
 	types = {}
 	for bill in bills:
 		row = types.setdefault(bill.order_type, {"order_type": bill.order_type, "bills": 0, "taken": 0})
-		row["bills"] += 1
+		row["bills"] += 0 if bill.return_of else 1
 		row["taken"] += bill.taken
 	refunds = frappe.db.sql(
 		"select count(*), coalesce(sum(paid), 0) from `tabResto Bill` where refund_shift = %s and status = 'Refunded'",

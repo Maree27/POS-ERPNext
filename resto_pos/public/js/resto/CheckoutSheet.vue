@@ -71,8 +71,10 @@
 
 				<div class="foot-actions">
 					<button class="btn grow" @click="print"><Icon name="print" />{{ bill.status === "Paid" ? "Print receipt" : "Print bill" }}</button>
-					<button v-if="bill.status === 'Paid' && $can('refund')" class="btn danger" @click="refunding = !refunding">Refund</button>
+					<button v-if="bill.status === 'Paid' && $can('refund') && order.status === 'Completed'" class="btn danger" @click="$emit('return')">Return dishes</button>
+					<button v-else-if="bill.status === 'Paid' && $can('refund')" class="btn danger" @click="refunding = !refunding">Refund</button>
 				</div>
+				<p v-if="bill.refund_reason" class="hint">Returned {{ bill.refunded_at }} by {{ bill.refunded_by }}: {{ bill.refund_reason }}</p>
 				<ReasonForm v-if="refunding" need-reason :action="`Refund ${$money(bill.total)}`" @submit="refund" />
 			</section>
 		</div>
@@ -93,7 +95,7 @@ export default {
 		/** The person to bill straight away, 0 for the shared dishes. */
 		seat: { type: Number, default: null },
 	},
-	emits: ["close", "update"],
+	emits: ["close", "update", "return"],
 	data() {
 		return {
 			boot,
