@@ -174,7 +174,7 @@ If booking fails, for example because an account is missing, the bill stays paid
 
 A combo is one line on the invoice, and add-ons are part of the price of their dish. The line description lists both. Under Dish sales, the money of a combo is on the combo, and its dishes are counted under "Sold in Combos".
 
-Ingredients leave stock when the kitchen accepts the order. In Resto Settings you can also choose the moment the order is sent, or payment. A dish the kitchen rejects goes back to stock, also after it was accepted. A dish that staff cancel after the kitchen accepted it counts as used, because it was already being cooked. A dish marked as ready or served without being accepted leaves stock at that moment. Ingredients of orders that wait for the kitchen are kept aside, so new orders cannot count on them. Used ingredients and are posted as Stock Entries in batches, normally within five minutes.
+Ingredients leave stock when the kitchen accepts the order. In Resto Settings you can also choose the moment the order is sent, or payment. A dish the kitchen rejects goes back to stock, also after it was accepted. A dish that staff cancel after the kitchen accepted it counts as used, because it was already being cooked. A dish marked as ready or served without being accepted leaves stock at that moment. Ingredients of orders that wait for the kitchen are kept aside, so new orders cannot count on them. Used ingredients are posted as Stock Entries in batches, normally within five minutes.
 
 ## Known limits
 
