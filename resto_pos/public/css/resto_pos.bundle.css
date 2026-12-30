@@ -223,3 +223,5 @@ body:has(.scrim) .toast.ready { display: none }
 @media (max-width: 1000px) { .rights { min-width: 0 } .rights td, .rights thead th { white-space: normal; padding-inline: 8px } }
 @media (max-width: 640px) { .one-role { display: flex; overflow-x: auto; max-width: 100% } .one-role button { white-space: nowrap; flex: none } .rights .other { display: none } }
 .note-input { display: block; margin-top: 10px }
+
+.kot-print { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; color: inherit; background: rgb(255 255 255 / .16); flex: none } .kot-print:hover { background: rgb(255 255 255 / .28) }

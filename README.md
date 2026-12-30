@@ -163,7 +163,11 @@ Paying a bill marks it paid at once. When everybody at the table has paid, a bac
 
 A discount can be on the full bill, on the bill of one guest, or a percentage off one dish. The cashier limit counts all of them together. On the invoice, a dish discount is on the line of the dish and the rest is the additional discount.
 
-Receipts print on 80 mm paper, or 58 mm if a device is set to small paper under Settings. The logo, header and footer are in Resto Settings. If booking fails, for example because an account is missing, the bill stays paid and supervisors see it under Reports with a "Try again" button.
+Receipts print on 80 mm paper, or 58 mm if a device is set to small paper under Settings. The logo, header and footer are in Resto Settings.
+
+**Kitchen tickets on paper.** Press **Print kitchen ticket** on a sent order, or the printer sign on a card of the Kitchen screen. Only dishes the kitchen has no paper of yet are printed. If everything was printed before, it prints again marked as a copy. The ticket comes out of the default printer of the device that is used, so set the kitchen printer as the default there, or pick it in the print window. A device can also print every ticket on sending: Settings, **Print kitchen tickets when sending**.
+
+If booking fails, for example because an account is missing, the bill stays paid and supervisors see it under Reports with a "Try again" button.
 
 A combo is one line on the invoice, and add-ons are part of the price of their dish. The line description lists both. Under Dish sales, the money of a combo is on the combo, and its dishes are counted under "Sold in Combos".
 
@@ -174,7 +178,7 @@ Ingredients are counted as used when the order goes to the kitchen (or when paid
 - One restaurant per site.
 - Tax templates may only use "On Net Total" rows. The service charge is not taxed.
 - Cash in, cash out and shift differences are recorded in the shift but are not posted to the accounts.
-- Printing uses the browser's print window. There is no direct printer connection.
+- Printing uses the browser, so any printer that Windows, Android or macOS can use works, by USB or network. There is no direct printer connection.
 - Online orders are entered by staff. There is no link to delivery apps.
 - A combo is moved, cancelled and paid as a whole. Each dish in it has its own kitchen note.
 - A combo has one tax treatment, that of the POS Profile, for all its dishes.

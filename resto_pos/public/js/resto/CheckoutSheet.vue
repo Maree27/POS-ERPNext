@@ -81,7 +81,7 @@
 
 <script>
 import { attempt, boot, go, read, toast, uid } from "./store";
-import { printBill, printOrder, printTickets } from "./print";
+import { printBill, printKitchen, printOrder } from "./print";
 import DiscountForm from "./DiscountForm.vue";
 import PayAmounts from "./PayAmounts.vue";
 import ReasonForm from "./ReasonForm.vue";
@@ -263,7 +263,7 @@ export default {
 			if (!data) return;
 			this.paymentId = uid();
 			this.lastChange = data.bill.payments.at(-1)?.change || 0;
-			if (read("print-kot")) printTickets(data.tickets);
+			if (read("print-kot") && data.tickets?.length) printKitchen(data.order.name);
 			if (data.bill.status === "Paid") {
 				toast(`${data.bill.label} paid`, "good");
 				if (read("print-receipt", !!boot.print_receipt)) printBill(data.order, data.bill, data.taxes);

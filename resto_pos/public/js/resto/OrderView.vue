@@ -131,6 +131,7 @@
 							<button v-if="order.items.some((row) => row.status !== 'Cancelled') && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="openBill()"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
 							<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
 						</template>
+						<button v-if="cooked && !order.local && !order.waiting" class="btn wide" @click="reprint"><Icon name="print" />Print kitchen ticket</button>
 					</template>
 				</div>
 				<div v-else-if="order" class="foot-actions">
@@ -216,7 +217,7 @@
 <script>
 import { ageing, answeredAt, attempt, boot, call, can, go, loadMenu, onChange, read, state, toast, uid, write } from "./store";
 import { finishOffline, localOrder, onSent, outline, sentName, submitOffline, withWaiting } from "./offline";
-import { printTickets } from "./print";
+import { printKitchen, printTickets } from "./print";
 import { combosWith, missing } from "./rules";
 import CheckoutSheet from "./CheckoutSheet.vue";
 import DiscountForm from "./DiscountForm.vue";
@@ -333,6 +334,9 @@ export default {
 		},
 		held() {
 			return this.order?.items.some((row) => row.status === "New");
+		},
+		cooked() {
+			return this.order?.items.some((row) => ["Sent", "Preparing", "Ready"].includes(row.status));
 		},
 		hasReady() {
 			return this.order?.items.some((row) => row.status === "Ready" || row.parts.some((part) => part.status === "Ready"));
@@ -601,7 +605,7 @@ export default {
 			if (send) {
 				if (result.usage.some((row) => row.short)) this.usage = result.usage;
 				else toast(`Sent to ${[...new Set(result.tickets.map((row) => row.station))].join(" and ")}`, "good");
-				if (read("print-kot")) printTickets(result.tickets);
+				if (read("print-kot")) printKitchen(result.name);
 			} else toast("Order held. Send it when the guests are ready.");
 			if (this.id === "new") {
 				state.draft = null;
@@ -699,8 +703,7 @@ export default {
 		},
 		async reprint() {
 			this.sheet = null;
-			const tickets = await attempt("orders.get_tickets", { order: this.order.name });
-			if (tickets) printTickets(tickets);
+			await printKitchen(this.order.name);
 		},
 		moved(target) {
 			this.sheet = null;

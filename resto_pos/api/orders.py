@@ -94,6 +94,8 @@ def ticket_view(ticket):
 		"table_no": ticket.table_no,
 		"party": ticket.party,
 		"moved_from": ticket.moved_from,
+		"captain": frappe.get_cached_value("User", ticket.captain, "full_name") if ticket.captain else None,
+		"order_notes": frappe.db.get_value("Resto Order", ticket.resto_order, "notes"),
 		"status": ticket.status,
 		"customer_name": ticket.customer_name,
 		"promised_at": str(ticket.promised_at)[11:16] if ticket.promised_at else None,
@@ -106,6 +108,7 @@ def ticket_view(ticket):
 				"notes": row.notes,
 				"addons": row.addons,
 				"combo": row.combo,
+				"cancelled": row.cancelled,
 			}
 			for row in ticket.items
 		],
@@ -436,8 +439,29 @@ def serve(order):
 @api("view_floor")
 def get_tickets(order):
 	"""Kitchen tickets of an order, for printing again."""
-	names = frappe.get_all("Resto KOT", {"resto_order": order}, pluck="name", order_by="sent_at asc")
+	names = frappe.get_all(
+		"Resto KOT", {"resto_order": order, "status": ["!=", "Cancelled"]}, pluck="name", order_by="sent_at asc"
+	)
 	return [ticket_view(frappe.get_doc("Resto KOT", name)) for name in names]
+
+
+@api("view_floor", write=True)
+def print_tickets(order):
+	"""Tickets to print now: those without paper yet, or all of them again as copies."""
+	names = frappe.get_all("Resto KOT", {"resto_order": order, "status": ["!=", "Cancelled"]}, pluck="name")
+	return tickets_to_print(names)
+
+
+def tickets_to_print(names):
+	rows = frappe.get_all(
+		"Resto KOT", {"name": ["in", names]}, ["name", "printed"], order_by="sent_at asc, station asc"
+	)
+	fresh = [row for row in rows if not row.printed]
+	for row in fresh:
+		frappe.db.set_value("Resto KOT", row.name, "printed", 1, update_modified=False)
+	return [
+		{**ticket_view(frappe.get_doc("Resto KOT", row.name)), "copy": row.printed} for row in fresh or rows
+	]
 
 
 @api("view_floor")

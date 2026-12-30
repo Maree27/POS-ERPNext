@@ -1,4 +1,4 @@
-import { boot, money, qty, read } from "./store";
+import { attempt, boot, money, qty, read } from "./store";
 
 const escape = (text) =>
 	String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12,9 +12,10 @@ const STYLE = `
 	.c { text-align: center } hr { border: 0; border-top: 1px dashed #000; margin: 6px 0 }
 	table { width: 100%; border-collapse: collapse } td { padding: 2px 0; vertical-align: top }
 	td:last-child { text-align: right; white-space: nowrap }
-	small { display: block; font-size: 11px; padding-left: 12px } .big small { padding-left: 0 }
-	.big td { font-size: 15px; font-weight: 700; padding: 4px 0 } .big small { display: block; font-size: 12px; font-weight: 500 }
-	.big p { margin: 3px 0 1px; padding: 2px 6px; border: 1.5px solid #000; font-size: 13px; font-weight: 700 }
+	small { display: block; font-size: 11px; padding-left: 12px }
+	.cook { margin-top: 8px; border-top: 2px solid #000 } .cook td { padding: 7px 0; border-bottom: 1px dashed #000; font-size: 17px; font-weight: 700; line-height: 1.25 }
+	.cook td:first-child { width: 10mm; font-size: 22px; font-weight: 800; line-height: 1 } .cook td:last-child { font-size: 13px; padding-left: 6px }
+	.cook small { padding: 0; font-size: 13px; font-weight: 500 } .cook p { margin: 4px 0 1px; padding: 3px 7px; border: 1.5px solid #000; border-radius: 4px; font-size: 14px; font-weight: 700 }
 	.t td { font-size: 16px; font-weight: 800 } .page { break-after: page } .page:last-child { break-after: auto }
 	.logo { display: block; max-width: 44mm; max-height: 24mm; margin: 0 auto 6px; filter: grayscale(1) contrast(1.4) }
 	.name { font-size: 21px; font-weight: 800; line-height: 1.15; letter-spacing: .02em; margin: 0 0 3px }
@@ -62,22 +63,31 @@ function printHtml(body) {
 
 const place = (row) => (row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? " / " + row.party : ""}` : row.order_type);
 
+/** Prints what the kitchen has no paper of yet. When all of it was printed before, everything prints again as a copy. */
+export async function printKitchen(order) {
+	const tickets = await attempt("orders.print_tickets", { order });
+	if (tickets) printTickets(tickets);
+}
+
+/** One kitchen ticket for each station, on a page of its own so the printer cuts between them. */
 export function printTickets(tickets) {
-	if (!tickets?.length) return;
+	const pages = (tickets || []).map((ticket) => ({ ...ticket, items: ticket.items.filter((row) => ticket.kot_type === "Cancel" || !row.cancelled) })).filter((ticket) => ticket.items.length);
+	if (!pages.length) return;
 	printHtml(
-		tickets
+		pages
 			.map(
 				(ticket) => `<section class="page">
-			<div class="c"><b>${escape(ticket.station)}${ticket.kot_type === "Cancel" ? " · CANCEL" : ""}</b>
-			<h2>${escape(place(ticket))}</h2>${ticket.moved_from ? `<b>MOVED FROM TABLE ${escape(ticket.moved_from)}</b><br>` : ""}#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}
-			${ticket.customer_name ? `<br><b>${escape(ticket.customer_name)}</b>` : ""}${ticket.promised_at ? `<br><b>Ready by ${escape(ticket.promised_at)}</b>` : ""}</div><hr>
-			<table class="big">${ticket.items
+			<div class="number"><span>${escape(ticket.station)}${ticket.kot_type === "Cancel" ? " · cancel" : ""}</span><b>${escape(place(ticket))}</b></div>
+			${ticket.copy ? `<p class="paid">Copy</p>` : ""}${ticket.moved_from ? `<p class="paid">Moved from table ${escape(ticket.moved_from)}</p>` : ""}
+			<table class="meta">${pair("Order", ticket.token)}${pair("Sent", String(ticket.sent_at).slice(-15).match(/\d\d:\d\d/)?.[0] || "")}
+			${pair("Captain", ticket.captain, !!ticket.captain)}${pair("Guest", ticket.customer_name, !!ticket.customer_name)}${pair("Ready by", ticket.promised_at, !!ticket.promised_at)}</table>
+			<table class="cook">${ticket.items
 				.map(
-					(row) => `<tr><td>${escape(row.item_name)}${row.addons ? `<small>+ ${escape(row.addons)}</small>` : ""}${row.combo ? `<small>${escape(row.combo)}</small>` : ""}${row.seat ? `<small>Person ${row.seat}</small>` : ""}${
+					(row) => `<tr><td>${qty(row.qty)}</td><td>${escape(row.item_name)}${row.addons ? `<small>+ ${escape(row.addons)}</small>` : ""}${row.combo ? `<small>${escape(row.combo)}</small>` : ""}${
 						row.notes ? `<p>${escape(row.notes)}</p>` : ""
-					}</td><td>× ${qty(row.qty)}</td></tr>`
+					}</td><td>${row.seat ? `P${row.seat}` : ""}</td></tr>`
 				)
-				.join("")}</table></section>`
+				.join("")}</table>${ticket.order_notes ? `<p class="paid">${escape(ticket.order_notes)}</p>` : ""}</section>`
 			)
 			.join("")
 	);

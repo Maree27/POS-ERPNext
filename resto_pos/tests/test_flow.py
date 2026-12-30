@@ -584,6 +584,16 @@ class TestRestaurant(IntegrationTestCase):
 		result = orders.move_guests(order["name"], picks=[{"row": order["items"][1]["name"]}], table=third)
 		self.assertEqual((result["source"]["guests"], result["target"]["table_no"]), (1, third))
 
+	def test_kitchen_ticket_prints_new_dishes_first_then_copies(self):
+		order = self.order([{"item": "French Fries", "qty": 1}])
+		first = orders.print_tickets(order["name"])
+		self.assertEqual([(row["items"][0]["item_name"], row["copy"]) for row in first], [("French Fries", 0)])
+		orders.submit(order=order["name"], lines=[{"item": "Garden Salad", "qty": 1}], send=1)
+		second = orders.print_tickets(order["name"])
+		self.assertEqual([row["items"][0]["item_name"] for row in second], ["Garden Salad"])
+		names = [row["name"] for row in first + second]
+		self.assertEqual([row["copy"] for row in kitchen.print_tickets(names)], [1, 1])
+
 	def test_kitchen_board_and_item_ticks(self):
 		order = self.order([{"item": "French Fries", "qty": 1}, {"item": "Garden Salad", "qty": 2}])
 		ticket = next(t for t in kitchen.get_board("Kitchen")["tickets"] if t.name == order["tickets"][0]["name"])

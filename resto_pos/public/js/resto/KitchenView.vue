@@ -25,6 +25,7 @@
 						<p>#{{ card.parts[0].token }}<template v-if="card.parts.length === 1"> · {{ card.parts[0].station }} · {{ card.parts[0].sent_at }}</template><template v-if="card.parts[0].captain"> · {{ card.parts[0].captain }}</template></p>
 					</div>
 					<strong v-if="card.parts.length === 1" class="kot-clock">{{ clockText(card.parts[0]) }}</strong>
+					<button class="kot-print" :aria-label="`Print the kitchen ticket of order ${card.parts[0].token}`" @click="print(card)"><Icon name="print" /></button>
 				</header>
 				<p v-if="card.facts.length" class="kot-guest"><span v-for="text in card.facts" :key="text">{{ text }}</span></p>
 				<p v-if="card.parts[0].order_notes" class="kot-note">{{ card.parts[0].order_notes }}</p>
@@ -77,6 +78,7 @@
 
 <script>
 import { chime } from "./alerts";
+import { printTickets } from "./print";
 import { ageing, answeredAt, attempt, boot, call, can, heat, onChange, read, toast, write } from "./store";
 
 const REASONS = ["Meat not available", "Out of stock", "Kitchen too busy", "Station closed", "Note not clear"];
@@ -153,6 +155,10 @@ export default {
 			} catch (error) {
 				if (!this.loaded) toast(error.message, "bad");
 			}
+		},
+		async print(card) {
+			const tickets = await attempt("kitchen.print_tickets", { tickets: card.parts.map((kot) => kot.name) });
+			if (tickets) printTickets(tickets);
 		},
 		count(station) {
 			return this.counts.filter((row) => (!station || row.station === station) && row.status !== "Ready").reduce((sum, row) => sum + row.tickets, 0);
