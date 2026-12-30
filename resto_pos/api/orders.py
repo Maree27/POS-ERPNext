@@ -43,6 +43,7 @@ def view(order, usage=None, tickets=None):
 		"discount_type": order.discount_type,
 		"discount_value": order.discount_value,
 		"discount_reason": order.discount_reason,
+		"item_discount": order.item_discount,
 		"totals": billing.order_totals(order),
 		"items": [
 			{
@@ -52,6 +53,9 @@ def view(order, usage=None, tickets=None):
 				"qty": row.qty,
 				"rate": row.rate,
 				"amount": row.amount,
+				"discount_percent": row.discount_percent,
+				"discount_reason": row.discount_reason,
+				"discount": orders.dish_discount(row, row.qty),
 				"seat": row.seat,
 				"notes": None if row.is_combo else row.notes,
 				"status": row.kitchen_status,
@@ -198,7 +202,7 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 	rows = frappe.db.sql(
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
 			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
-			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.delivery_charge,
+			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.item_discount, o.delivery_charge,
 			(select min(k.started_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status = 'Preparing') as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i

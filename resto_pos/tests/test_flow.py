@@ -79,6 +79,18 @@ class TestRestaurant(IntegrationTestCase):
 	def pay(self, order, bill, *payments):
 		return billing.pay(order, bill, [{"mode": mode, "amount": amount} for mode, amount in payments])
 
+	def finish(self, order):
+		"""Cook and serve everything, whoever is signed in."""
+		user = frappe.session.user
+		frappe.set_user("Administrator")
+		self.cook(order)
+		if frappe.db.get_value("Resto Order", order, "status") == "Ready":
+			orders.serve(order)
+		frappe.set_user(user)
+
+	def invoice_of(self, bill):
+		return frappe.db.get_value("Resto Bill", bill["name"], "invoice")
+
 	def test_dine_in_from_seat_to_invoice(self):
 		self.as_user("captain")
 		before = stock.on_hand(["Beef Patty"])["Beef Patty"]
@@ -104,7 +116,7 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Resto Table", self.table, "needs_cleaning"), 1)
 
 		# Background jobs run as the person who paid the bill, who has no accounting role.
-		invoicing.book(bill["name"])
+		invoicing.book(order["name"])
 		stock.post_usage()
 		self.assertEqual(frappe.session.user, USERS["cashier"])
 		self.assertFalse(frappe.db.exists("Resto Ingredient Usage", {"resto_order": order["name"], "posted": 0}))
@@ -264,25 +276,143 @@ class TestRestaurant(IntegrationTestCase):
 			table = self.make_table()
 			order = self.order([{"item": "Cheese Burger", "qty": 3, "seat": 1}, {"item": "Iced Latte", "qty": 1, "seat": 2}], table=table)
 			billing.set_discount(order["name"], "Percent", 7, "Regular guest")
-			for bill in billing.split(order["name"], "person")["bills"]:
+			bills = billing.split(order["name"], "person")["bills"]
+			for bill in bills:
 				self.assertEqual(bill["total"] % 5, 0)
+				self.assertIsNone(self.invoice_of(bills[0]))
 				self.pay(order["name"], bill["name"], ("Card", bill["total"]))
-				invoicing.book(bill["name"])
-				booked = frappe.db.get_value(
-					"Sales Invoice", {"resto_bill": bill["name"]}, ["grand_total", "outstanding_amount"]
-				)
-				self.assertEqual(booked, (bill["total"], 0))
+				invoicing.book(order["name"])
+			self.assertEqual(len({self.invoice_of(bill) for bill in bills}), 1)
+			total = sum(bill["total"] for bill in bills)
+			booked = frappe.db.get_value("Sales Invoice", self.invoice_of(bills[0]), ["grand_total", "outstanding_amount"])
+			self.assertEqual(booked, (total, 0))
+			self.assertEqual(orders.get_order(order["name"])["totals"]["total"], total)
+
+			# One guest gets the money back. The other one stays on the invoice.
+			billing.refund(bills[0]["name"], "Hair in the food")
+			invoicing.book(order["name"])
+			invoicing.book(order["name"])
+			notes = frappe.get_all(
+				"Sales Invoice", {"return_against": self.invoice_of(bills[0]), "docstatus": 1}, ["grand_total", "outstanding_amount"]
+			)
+			self.assertEqual([(note.grand_total, note.outstanding_amount) for note in notes], [(-bills[0]["total"], 0)])
+
+	def test_guests_who_pay_apart_share_one_invoice(self):
+		self.open_shift()
+		order = self.order(
+			[
+				{"item": "Cheese Burger", "qty": 1, "seat": 1},
+				{"item": "Chicken Biryani", "qty": 1, "seat": 2},
+				{"item": "French Fries", "qty": 1, "seat": 3},
+			]
+		)
+		bills = billing.split(order["name"], "person")["bills"]
+		self.pay(order["name"], bills[0]["name"], ("Cash", 750))
+		self.finish(order["name"])
+		invoicing.book(order["name"])
+		self.assertIsNone(self.invoice_of(bills[0]))
+		self.assertNotIn(order["name"], invoicing.waiting(force=True))
+		# A guest who was refunded before the order is done never reaches the accounts.
+		billing.refund(bills[0]["name"], "Wrong amount")
+		again = [bill for bill in billing.open_checkout(order["name"])["bills"] if bill["status"] == "Unpaid"]
+		self.assertEqual(sum(bill["total"] for bill in again), 1720)
+		for bill in billing.split(order["name"], "person")["bills"]:
+			if bill["status"] == "Unpaid":
+				last = self.pay(order["name"], bill["name"], ("Card", 100), ("Cash", bill["total"] - 100))
+		self.assertEqual(last["order"]["status"], "Completed")
+		invoicing.book(order["name"])
+		names = frappe.get_all("Sales Invoice", {"resto_order": order["name"]}, pluck="name")
+		self.assertEqual(len(names), 1)
+		invoice = frappe.get_doc("Sales Invoice", names[0])
+		self.assertEqual((invoice.grand_total, invoice.outstanding_amount, len(invoice.items)), (1720, 0, 3))
+		self.assertEqual(invoice.resto_order_no, str(order["token"]))
+		self.assertEqual(
+			[(row.resto_paid_by, row.mode_of_payment, row.amount) for row in invoice.payments[:2]],
+			[("Person 1", "Card", 100), ("Person 1", "Cash", 650)],
+		)
+
+	def test_money_on_a_forgotten_order_is_booked(self):
+		self.open_shift()
+		order = self.order([{"item": "Cheese Burger", "qty": 1, "seat": 1}, {"item": "Chicken Biryani", "qty": 1, "seat": 2}])
+		bill = billing.split(order["name"], "person")["bills"][0]
+		self.pay(order["name"], bill["name"], ("Cash", 750))
+		frappe.db.set_value("Resto Bill", bill["name"], "paid_at", add_to_date(now_datetime(), hours=-7))
+		invoicing.book(order["name"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", self.invoice_of(bill), "grand_total"), 750)
+
+	def test_discount_for_one_guest(self):
+		self.open_shift()
+		order = self.order([{"item": "Cheese Burger", "qty": 2, "seat": 1}, {"item": "Chicken Biryani", "qty": 1, "seat": 2}])
+		first, second = billing.split(order["name"], "person")["bills"]
+		self.pay(order["name"], first["name"], ("Cash", 1500))
+		with self.assertRaises(frappe.ValidationError):
+			billing.set_discount(order["name"], "Percent", 10, "Late food")
+		with self.assertRaises(frappe.ValidationError):
+			billing.set_discount(order["name"], "Percent", 10, "Late food", first["name"])
+		result = billing.set_discount(order["name"], "Amount", 50, "Late food", second["name"])
+		self.assertEqual([bill["total"] for bill in result["bills"]], [1500, 600])
+		self.assertEqual(result["order"]["totals"]["total"], 2100)
+		self.assertEqual(billing.set_discount(order["name"], "Percent", 0, bill=second["name"])["bills"][1]["total"], 650)
+		billing.set_discount(order["name"], "Percent", 10, "Late food", second["name"])
+		self.pay(order["name"], second["name"], ("Cash", 585))
+		invoicing.book(order["name"])
+		invoice = frappe.db.get_value("Sales Invoice", self.invoice_of(first), ["grand_total", "discount_amount"])
+		self.assertEqual(invoice, (2085, 65))
+		self.assertEqual(self.invoice_of(first), self.invoice_of(second))
+
+	def test_discount_on_one_dish_and_on_the_bill(self):
+		self.open_shift()
+		order = self.order([{"item": "Cheese Burger", "qty": 3, "seat": 1}, {"item": "Chicken Biryani", "qty": 1, "seat": 2}])
+		burger = next(row["name"] for row in order["items"] if row["item"] == "Cheese Burger")
+		with self.assertRaises(frappe.ValidationError):
+			billing.set_dish_discount(order["name"], burger, 20)
+		# One of the three burgers was cold.
+		result = billing.set_dish_discount(order["name"], burger, 20, "Cold", qty=1)
+		self.assertEqual(sorted((row["qty"], row["discount"]) for row in result["order"]["items"]), [(1, 0), (1, 150), (2, 0)])
+		self.assertEqual(result["together"], 2750)
+		result = billing.set_discount(order["name"], "Percent", 10, "Regular guest")
+		self.assertEqual((result["together"], result["order"]["totals"]["total"]), (2475, 2475))
+		self.assertEqual((result["bills"][0]["item_discount"], result["bills"][0]["discount"]), (150, 425))
+		first, second = billing.split(order["name"], "person")["bills"]
+		self.assertEqual((first["total"], second["total"]), (1890, 585))
+		self.pay(order["name"], first["name"], ("Cash", 1890))
+		with self.assertRaises(frappe.ValidationError):
+			billing.set_dish_discount(order["name"], burger, 0)
+		self.assertEqual(orders.get_order(order["name"])["totals"]["total"], 2475)
+		self.pay(order["name"], second["name"], ("Card", 585))
+		invoicing.book(order["name"])
+		invoice = frappe.get_doc("Sales Invoice", self.invoice_of(first))
+		self.assertEqual((invoice.grand_total, invoice.discount_amount), (2475, 275))
+		self.assertEqual(sorted((row.qty, row.rate, row.discount_percentage) for row in invoice.items), [(1, 600, 20), (1, 650, 0), (2, 750, 0)])
+		billing.refund(first["name"], "Not happy")
+		invoicing.book(order["name"])
+		note = frappe.db.get_value("Resto Bill", first["name"], "credit_note")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", note, "grand_total"), -1890)
+		given = [row for row in run("discounts_refunds", self.today())[1] if row.bill == second["name"]]
+		self.assertEqual([row.reason for row in given], ["Regular guest"])
+
+	def test_cashier_limit_counts_all_discounts(self):
+		order = self.order([{"item": "Cheese Burger", "qty": 1}])
+		row = order["items"][0]["name"]
+		self.as_user("cashier")
+		with self.assertRaises(frappe.PermissionError):
+			billing.set_dish_discount(order["name"], row, 15, "Friend")
+		billing.set_dish_discount(order["name"], row, 10, "Friend")
+		with self.assertRaises(frappe.PermissionError):
+			billing.set_discount(order["name"], "Percent", 10, "Friend")
+		self.as_user("supervisor")
+		self.assertEqual(billing.set_discount(order["name"], "Percent", 10, "Friend")["together"], 607.5)
 
 	def test_refund_makes_a_credit_note(self):
 		self.open_shift()
 		order = self.order([{"item": "Iced Latte", "qty": 2}], order_type="Take Away")
 		bill = billing.open_checkout(order["name"])["bills"][0]["name"]
 		self.pay(order["name"], bill, ("Cash", 960))
-		invoicing.book(bill)
+		invoicing.book(order["name"])
 		cash = shifts.get_shifts()["mine"]["expected"]["Cash"]
 		billing.refund(bill, "Wrong order")
 		self.assertEqual(shifts.get_shifts()["mine"]["expected"]["Cash"], cash - 960)
-		invoicing.book(bill)
+		invoicing.book(order["name"])
 		note = frappe.db.get_value("Resto Bill", bill, "credit_note")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", note, ["is_return", "grand_total"]), (1, -960))
 
@@ -514,7 +644,7 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertEqual(bill["total"], 1190 + 750)
 		before = {row.addon: row.qty for row in run("addon_sales", self.today())[1]}
 		self.pay(order["name"], bill["name"], ("Cash", 1940))
-		invoicing.book(bill["name"])
+		invoicing.book(order["name"])
 		self.assertEqual(frappe.db.get_value("Sales Invoice", {"resto_bill": bill["name"]}, "grand_total"), 1940)
 		after = {row.addon: row.qty for row in run("addon_sales", self.today())[1]}
 		self.assertEqual(after["Extra Cheese"] - before.get("Extra Cheese", 0), 2)
@@ -574,7 +704,7 @@ class TestRestaurant(IntegrationTestCase):
 		bill = billing.split(order["name"], "person")["bills"][0]
 		self.assertEqual((bill["total"], bill["items"][0]["details"]), (2960, meal["details"]))
 		self.pay(order["name"], bill["name"], ("Card", 1000), ("Cash", 1960))
-		invoicing.book(bill["name"])
+		invoicing.book(order["name"])
 		invoice = frappe.get_doc("Sales Invoice", {"resto_bill": bill["name"]})
 		self.assertEqual((invoice.grand_total, [row.item_code for row in invoice.items]), (2960, ["Cheese Burger Meal"]))
 		self.assertIn("Iced Latte", invoice.items[0].description)
@@ -733,9 +863,8 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertEqual(round(sum(bill["total"] for bill in bills), 2), 1220)
 		for bill in bills:
 			self.pay(order["name"], bill["name"], ("Card", bill["total"]))
-			invoicing.book(bill["name"])
-			invoice = frappe.db.get_value("Resto Bill", bill["name"], "invoice")
-			self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "grand_total"), bill["total"])
+		invoicing.book(order["name"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", self.invoice_of(bills[0]), "grand_total"), 1220)
 		found = orders.find_customers("0300-555")
 		self.assertEqual((found[0].customer_name, found[0].visits), ("Sana", 1))
 		self.assertIn("Cheese Burger", found[0].favourites)
@@ -947,7 +1076,7 @@ class TestRestaurant(IntegrationTestCase):
 		self.open_shift()
 		bill = billing.open_checkout(order["name"])["bills"][0]
 		self.pay(order["name"], bill["name"], ("Cash", 600))
-		invoicing.book(bill["name"])
+		invoicing.book(order["name"])
 		frappe.set_user("Administrator")
 		invoice = frappe.get_doc("Sales Invoice", frappe.db.get_value("Resto Bill", bill["name"], "invoice"))
 		self.assertEqual((invoice.items[0].item_code, invoice.grand_total), (juice, 600))
@@ -1129,7 +1258,7 @@ class TestRestaurant(IntegrationTestCase):
 		bill = billing.open_checkout(sold["name"])["bills"][0]
 		self.pay(sold["name"], bill["name"], ("Cash", bill["total"]))
 		frappe.set_user("Administrator")
-		invoicing.book(bill["name"])
+		invoicing.book(sold["name"])
 		self.assertTrue(frappe.db.get_value("Resto Bill", bill["name"], "invoice"))
 		self.assertEqual(price(), 111)
 
@@ -1172,6 +1301,22 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertFalse(can("discount"))
 		with self.assertRaisesRegex(frappe.PermissionError, "switched off"):
 			billing.set_discount(order["name"], "Percent", 5, "Guest waited")
+
+	def test_manager_switches_discounts_on(self):
+		pos = frappe.get_doc("POS Profile", settings().pos_profile)
+		pos.allow_discount_change = 0
+		pos.save()
+		self.as_user("captain")
+		self.assertFalse(boot.boot_data()["discounts_off"])
+		self.as_user("cashier")
+		self.assertTrue(boot.boot_data()["discounts_off"])
+		with self.assertRaises(frappe.PermissionError):
+			billing.switch_on_discounts()
+		self.as_user("manager")
+		self.assertIn("discount", billing.switch_on_discounts())
+		self.as_user("cashier")
+		self.assertTrue(can("discount"))
+		self.assertFalse(boot.boot_data()["discounts_off"])
 
 	def test_kitchen_shows_work_before_finished_food(self):
 		"""Old finished tickets must not push new ones off a full board."""

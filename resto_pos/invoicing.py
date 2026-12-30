@@ -1,82 +1,118 @@
-"""Books paid bills in ERPNext as Sales Invoices.
+"""Books paid orders in ERPNext as Sales Invoices, one for each order however many guests paid.
 
-This runs in the background by default so the queue at the counter never waits for accounting. A
-bill that fails keeps its error, is tried again by the scheduler, and shows up on the cash screen.
+This runs in the background by default so the queue at the counter never waits for accounting. An
+order that fails keeps its error, is tried again by the scheduler, and shows up on the cash screen.
 """
 
 from contextlib import contextmanager
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_time
+from frappe.utils import add_to_date, cint, cstr, flt, get_time, now_datetime
 
 from resto_pos.billing import tax_rows
+from resto_pos.orders import OPEN
 from resto_pos.utils import as_system, lock, notify, profile, read_committed, settings
 
 MAX_ATTEMPTS = 5
 TOLERANCE = 0.05
+FORGOTTEN_HOURS = 6
 
 
-def queue_invoice(bill_name):
+def queue_invoice(order_name):
 	if settings().invoice_timing == "Immediately":
-		book(bill_name)
+		book(order_name)
 		return
 	frappe.enqueue(
 		"resto_pos.invoicing.process",
 		queue="default",
 		enqueue_after_commit=True,
-		job_id=f"resto_pos_invoice_{bill_name}",
+		job_id=f"resto_pos_invoice_{order_name}",
 		deduplicate=True,
-		bill_name=bill_name,
+		order_name=order_name,
 	)
 
 
-def process(bill_name):
+def process(order_name=None, bill_name=None):
+	"""`bill_name` comes from jobs that were queued before an update."""
+	order_name = order_name or frappe.db.get_value("Resto Bill", bill_name, "resto_order")
 	read_committed()
 	try:
-		book(bill_name)
-		frappe.db.commit()  # nosemgrep: one bill is one unit of work
+		book(order_name)
+		frappe.db.commit()  # nosemgrep: one order is one unit of work
 	except frappe.QueryDeadlockError:
-		frappe.db.rollback()  # the bill stays Pending and the scheduler picks it up
+		frappe.db.rollback()  # the bills stay Pending and the scheduler picks them up
 	except Exception as error:
 		frappe.db.rollback()
 		message = frappe.utils.strip_html(str(error))[:500] or type(error).__name__
 		frappe.db.sql(
 			"""update `tabResto Bill` set invoice_status = 'Failed', invoice_error = %s,
-			invoice_attempts = invoice_attempts + 1 where name = %s""",
-			(message, bill_name),
+			invoice_attempts = invoice_attempts + 1
+			where resto_order = %s and invoice_status in ('Pending', 'Failed')""",
+			(message, order_name),
 		)
-		frappe.log_error(title=f"Restaurant bill {bill_name} was not booked")
+		frappe.log_error(title=f"Restaurant order {order_name} was not booked")
 		notify("invoice")
 		frappe.db.commit()  # nosemgrep: keep the error after the rollback
 
 
 def retry_invoices(force=False):
-	"""Pick up bills whose job was lost or failed."""
-	filters = {"invoice_status": ["in", ("Pending", "Failed")]}
-	if not force:
-		filters["invoice_attempts"] = ["<", MAX_ATTEMPTS]
-	for name in frappe.get_all("Resto Bill", filters, pluck="name", order_by="creation asc", limit=500):
+	"""Pick up orders whose job was lost or failed, and money taken on orders that nobody finished."""
+	for name in waiting(force):
 		process(name)
 
 
-def book(bill_name):
-	"""Create what is missing for a bill: its invoice, and a credit note once refunded."""
-	bill = lock("Resto Bill", bill_name)
-	if bill.status not in ("Paid", "Refunded"):
-		return
+def waiting(force=False):
+	return frappe.db.sql(
+		"""select b.resto_order from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+		where b.invoice_status in ('Pending', 'Failed') and (%(force)s or b.invoice_attempts < %(most)s)
+			and (o.status not in %(open)s or o.payment_status = 'Paid' or b.status = 'Refunded' or b.paid_at < %(old)s)
+		group by b.resto_order order by min(b.creation) limit 500""",
+		{"force": cint(force), "most": MAX_ATTEMPTS, "open": OPEN, "old": forgotten()},
+		pluck=True,
+	)
+
+
+def forgotten():
+	"""Orders that still owe money this long after a payment are booked as far as they are paid."""
+	return add_to_date(now_datetime(), hours=-FORGOTTEN_HOURS)
+
+
+def book(order_name):
+	"""Create what is missing for an order: one invoice for its paid bills, and credit notes for refunds.
+
+	An order waits until everybody has paid, so guests who pay one after the other end up on the same
+	invoice. Dishes ordered after that are a new sale, on an invoice with the same order number.
+	"""
+	order = lock("Resto Order", order_name)
+	names = frappe.get_all(
+		"Resto Bill", {"resto_order": order.name}, pluck="name", order_by="paid_at asc, creation asc, name asc"
+	)
+	bills = [lock("Resto Bill", name) for name in names]
+	paid = [bill for bill in bills if bill.status == "Paid" and bill.invoice_status in ("Pending", "Failed")]
+	new = [bill for bill in paid if not bill.invoice]
+	owes = order.status in OPEN and order.payment_status != "Paid"
+	if owes and max((bill.paid_at for bill in new), default=now_datetime()) > forgotten():
+		new = []
+	changed = [bill for bill in paid if bill.invoice]
 	with as_system():
-		if not bill.invoice:
-			bill.invoice = make_invoice(bill)
-		if bill.status == "Refunded" and not bill.credit_note:
-			bill.credit_note = make_credit_note(bill)
-	bill.update({"invoice_status": "Created", "invoice_error": None})
-	bill.flags.ignore_permissions = True
-	bill.save()
+		if new:
+			name = make_invoice(order, new)
+			for bill in new:
+				bill.invoice = name
+			changed += new
+		for bill in bills:
+			if bill.status == "Refunded" and bill.invoice:
+				if not bill.credit_note:
+					bill.credit_note = make_credit_note(bill)
+				changed.append(bill)
+	for bill in changed:
+		bill.update({"invoice_status": "Created", "invoice_error": None})
+		bill.flags.ignore_permissions = True
+		bill.save()
 
 
-def customer_for(bill, pos):
-	order = frappe.db.get_value("Resto Order", bill.resto_order, ["customer", "channel"], as_dict=True)
+def customer_for(order, pos):
 	if order.customer:
 		return order.customer
 	if order.channel:
@@ -111,51 +147,90 @@ def keep_price_list():
 		frappe.flags.resto_keep_price_list = False
 
 
-def make_invoice(bill):
+def make_invoice(order, bills):
 	with keep_price_list():
-		return create_invoice(bill)
+		return create_invoice(order, bills)
 
 
-def create_invoice(bill):
+def create_invoice(order, bills):
 	pos = profile()
-	taxes = tax_rows(pos)
-	cost_center = pos.cost_center or frappe.get_cached_value("Company", pos.company, "cost_center")
+	moment = max(bill.paid_at for bill in bills)
 	invoice = frappe.new_doc("Sales Invoice")
 	invoice.update(
 		{
 			"is_pos": 1,
 			"pos_profile": pos.name,
 			"company": pos.company,
-			"customer": customer_for(bill, pos),
+			"customer": customer_for(order, pos),
 			"set_posting_time": 1,
-			"posting_date": bill.paid_at.date(),
-			"posting_time": get_time(bill.paid_at),
-			"due_date": bill.paid_at.date(),
+			"posting_date": moment.date(),
+			"posting_time": get_time(moment),
+			"due_date": moment.date(),
 			"currency": frappe.get_cached_value("Company", pos.company, "default_currency"),
 			"conversion_rate": 1,
 			"selling_price_list": pos.selling_price_list,
 			"ignore_pricing_rule": 1,
 			"disable_rounded_total": 1,
-			"cost_center": cost_center,
-			"resto_bill": bill.name,
-			"remarks": _("Restaurant order {0}, {1}").format(bill.token, bill.label),
+			"cost_center": cost_center_of(pos),
+			"resto_order": order.name,
+			"resto_order_no": cstr(order.token),
+			"resto_bill": bills[0].name if len(bills) == 1 else None,
+			"remarks": "\n".join([_("Restaurant order {0}").format(order.token), *(paid_line(bill) for bill in bills)]),
 		}
 	)
-	for line in bill.items:
+	lines = [(bill, line) for bill in bills for line in bill.items]
+	for bill, line in lines:
+		about = [line.item_name, *(line.details or "").splitlines()]
+		if len(bills) > 1:
+			about.append(bill.label)
 		invoice.append(
 			"items",
 			{
 				"item_code": line.item,
 				"item_name": line.item_name,
-				"description": "<br>".join(
-					frappe.utils.escape_html(text) for text in (line.item_name, *(line.details or "").splitlines())
-				),
+				"description": "<br>".join(frappe.utils.escape_html(text) for text in about),
 				"qty": line.qty,
-				"rate": line.rate,
-				"price_list_rate": line.rate,
-				"cost_center": cost_center,
+				**price_of(line),
+				"cost_center": cost_center_of(pos),
+				"resto_bill_item": line.name,
 			},
 		)
+	add_charges(invoice, bills, pos, tax_rows(pos))
+	invoice.flags.ignore_permissions = True
+	invoice.set_missing_values()
+	for (_bill, line), item in zip(lines, invoice.items, strict=True):
+		item.update(price_of(line))
+	finish(invoice, bills, pos)
+	return invoice.name
+
+
+def price_of(line):
+	"""A discount on one dish shows on its own line of the invoice."""
+	off = flt(line.discount) / flt(line.qty)
+	return {
+		"price_list_rate": line.rate,
+		"rate": flt(line.rate) - off,
+		"discount_percentage": flt(line.discount_percent),
+		"discount_amount": off,
+	}
+
+
+def paid_line(bill):
+	return f"{bill.label}: " + (" + ".join(f"{row.mode_of_payment} {flt(row.amount):.2f}" for row in bill.payments) or "0")
+
+
+def cost_center_of(pos):
+	return pos.cost_center or frappe.get_cached_value("Company", pos.company, "cost_center")
+
+
+def total_of(bills, field):
+	return flt(sum(flt(bill.get(field)) for bill in bills), 2)
+
+
+def add_charges(invoice, bills, pos, taxes, sign=1):
+	"""Taxes, service and delivery. `sign` is -1 on a credit note."""
+	cost_center = cost_center_of(pos)
+	invoice.set("taxes", [])
 	for tax in taxes:
 		invoice.append(
 			"taxes",
@@ -168,64 +243,64 @@ def create_invoice(bill):
 				"cost_center": tax.cost_center or cost_center,
 			},
 		)
-	if flt(bill.service_charge):
-		invoice.append(
-			"taxes",
-			{
-				"charge_type": "Actual",
-				"account_head": settings().service_charge_account,
-				"description": _("Service Charge"),
-				"tax_amount": bill.service_charge,
-				"cost_center": cost_center,
-			},
-		)
-	if flt(bill.delivery_charge):
-		invoice.append(
-			"taxes",
-			{
-				"charge_type": "Actual",
-				"account_head": delivery_account(pos.company),
-				"description": _("Delivery Charge"),
-				"tax_amount": bill.delivery_charge,
-				"cost_center": cost_center,
-			},
-		)
-	inclusive = any(tax.inclusive for tax in taxes)
-	if flt(bill.discount):
-		invoice.apply_discount_on = "Grand Total" if inclusive else "Net Total"
-		invoice.discount_amount = bill.discount
+	service, delivery = total_of(bills, "service_charge"), total_of(bills, "delivery_charge")
+	if service:
+		add_amount(invoice, settings().service_charge_account, _("Service Charge"), sign * service, cost_center)
+	if delivery:
+		add_amount(invoice, delivery_account(pos.company), _("Delivery Charge"), sign * delivery, cost_center)
 
-	invoice.flags.ignore_permissions = True
-	invoice.set_missing_values()
-	# set_missing_values copies the profile, so the parts that must match the bill are set again.
+
+def add_amount(invoice, account, description, amount, cost_center):
+	invoice.append(
+		"taxes",
+		{
+			"charge_type": "Actual",
+			"account_head": account,
+			"description": description,
+			"tax_amount": amount,
+			"cost_center": cost_center,
+		},
+	)
+
+
+def finish(invoice, bills, pos, sign=1):
+	"""Make the totals and payments equal to the bills, then submit."""
+	inclusive = any(tax.included_in_print_rate for tax in invoice.taxes)
+	# The profile and the original invoice fill in values of their own, so these are set again.
 	invoice.update(
 		{
 			"payments": [],
 			"update_stock": 0,
 			"apply_discount_on": "Grand Total" if inclusive else "Net Total",
-			"discount_amount": flt(bill.discount),
+			"additional_discount_percentage": 0,
+			"discount_amount": sign * flt(total_of(bills, "discount") - total_of(bills, "item_discount"), 2),
 			"disable_rounded_total": 1,
 		}
 	)
-	for line, item in zip(bill.items, invoice.items, strict=True):
-		item.update({"rate": line.rate, "price_list_rate": line.rate, "discount_percentage": 0, "discount_amount": 0})
 	invoice.calculate_taxes_and_totals()
-	match_total(invoice, bill, cost_center)
-
-	paid = {}
-	for row in bill.payments:
-		key = (row.mode_of_payment, row.reference or "")
-		paid[key] = paid.get(key, 0) + flt(row.amount)
-	for (mode, reference), amount in paid.items():
-		invoice.append(
-			"payments",
-			{"mode_of_payment": mode, "amount": amount, "reference_no": reference, "account": mode_account(mode, pos)},
-		)
+	total = sign * total_of(bills, "total")
+	match_total(invoice, total, sign * total_of(bills, "rounding"), TOLERANCE * len(bills), cost_center_of(pos))
+	for bill in bills:
+		paid = {}
+		for row in bill.payments:
+			key = (row.mode_of_payment, row.reference or "")
+			paid[key] = paid.get(key, 0) + flt(row.amount)
+		for (mode, reference), amount in paid.items():
+			invoice.append(
+				"payments",
+				{
+					"mode_of_payment": mode,
+					"amount": sign * amount,
+					"reference_no": reference,
+					"account": mode_account(mode, pos),
+					"resto_paid_by": bill.label,
+				},
+			)
+	invoice.flags.ignore_permissions = True
 	invoice.insert()
-	if abs(flt(invoice.grand_total) - flt(bill.total)) > 0.001:
-		frappe.throw(_("Invoice total {0} does not match bill total {1}.").format(invoice.grand_total, bill.total))
+	if abs(flt(invoice.grand_total) - total) > 0.001:
+		frappe.throw(_("Invoice total {0} does not match bill total {1}.").format(invoice.grand_total, total))
 	invoice.submit()
-	return invoice.name
 
 
 def delivery_account(company):
@@ -237,26 +312,17 @@ def delivery_account(company):
 	return account
 
 
-def match_total(invoice, bill, cost_center):
+def match_total(invoice, total, rounding, tolerance, cost_center):
 	"""Put bill rounding, and any cent ERPNext rounds differently, on the round off account."""
-	gap = flt(flt(bill.total) - flt(invoice.grand_total), 2)
+	gap = flt(total - flt(invoice.grand_total), 2)
 	if not gap:
 		return
-	if abs(gap - flt(bill.rounding)) > TOLERANCE:
-		frappe.throw(_("Invoice total {0} does not match bill total {1}.").format(invoice.grand_total, bill.total))
+	if abs(gap - rounding) > tolerance:
+		frappe.throw(_("Invoice total {0} does not match bill total {1}.").format(invoice.grand_total, total))
 	account = frappe.get_cached_value("Company", invoice.company, "round_off_account")
 	if not account:
 		frappe.throw(_("Set a Round Off Account in Company {0}.").format(invoice.company))
-	invoice.append(
-		"taxes",
-		{
-			"charge_type": "Actual",
-			"account_head": account,
-			"description": _("Rounding"),
-			"tax_amount": gap,
-			"cost_center": cost_center,
-		},
-	)
+	add_amount(invoice, account, _("Rounding"), gap, cost_center)
 	invoice.calculate_taxes_and_totals()
 
 
@@ -270,8 +336,10 @@ def mode_account(mode, pos):
 
 
 def make_credit_note(bill):
+	"""Give back one bill. On an invoice that covers more guests, the others stay as they are."""
 	from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 
+	order = frappe.get_cached_doc("Resto Order", bill.resto_order)
 	note = make_sales_return(bill.invoice)
 	note.update(
 		{
@@ -279,12 +347,37 @@ def make_credit_note(bill):
 			"posting_date": bill.refunded_at.date(),
 			"posting_time": get_time(bill.refunded_at),
 			"update_stock": 0,
-			"remarks": _("Refund: {0}").format(bill.refund_reason),
+			"resto_order": order.name,
+			"resto_order_no": cstr(order.token),
+			"remarks": _("Restaurant order {0}, {1}. Refund: {2}").format(order.token, bill.label, bill.refund_reason),
 		}
 	)
 	note.flags.ignore_permissions = True
-	note.insert()
-	note.submit()
+	if not frappe.db.exists("Resto Bill", {"invoice": bill.invoice, "name": ["!=", bill.name]}):
+		note.insert()
+		note.submit()
+		return note.name
+	sold = frappe.get_all(
+		"Sales Invoice Item",
+		{"parent": bill.invoice, "resto_bill_item": ["in", [line.name for line in bill.items]]},
+		pluck="name",
+	)
+	note.set("items", [item for item in note.items if item.sales_invoice_item in sold])
+	pos = profile()
+	# The tax of the day the guest paid, also when it changed since.
+	taxes = [
+		frappe._dict(
+			account=row.account_head,
+			description=row.description,
+			rate=row.rate,
+			inclusive=row.included_in_print_rate,
+			cost_center=row.cost_center,
+		)
+		for row in note.taxes
+		if row.charge_type == "On Net Total"
+	]
+	add_charges(note, [bill], pos, taxes, sign=-1)
+	finish(note, [bill], pos, sign=-1)
 	return note.name
 
 

@@ -320,10 +320,7 @@ def ticket_labels(order):
 def refresh(order):
 	"""Work out amounts and status from the dishes."""
 	choices.sync_combos(order)
-	live = [row for row in order.items if row.kitchen_status != "Cancelled"]
-	for row in order.items:
-		row.amount = money(row.qty * row.rate) if row.kitchen_status != "Cancelled" else 0
-	order.total = money(sum(row.amount for row in live))
+	live = refresh_totals(order)
 	if order.status == "Cancelled":
 		return
 
@@ -342,6 +339,24 @@ def refresh(order):
 		order.status = "Open"
 	if paid and order.status == "Served":
 		complete(order)
+
+
+def refresh_totals(order):
+	"""Add up the dishes that count. Returns them."""
+	live = [row for row in order.items if row.kitchen_status != "Cancelled"]
+	for row in order.items:
+		row.amount = money(row.qty * row.rate) if row.kitchen_status != "Cancelled" else 0
+	order.total = money(sum(row.amount for row in live))
+	order.item_discount = money(sum(dish_discount(row, row.qty) for row in live))
+	return live
+
+
+def dish_discount(row, qty):
+	"""What a discount on one dish takes off. It is worked out for each piece, so splitting a row changes nothing."""
+	if not flt(row.discount_percent):
+		return 0
+	rate = flt(row.rate)
+	return money(flt(qty) * (rate - money(rate * (1 - flt(row.discount_percent) / 100))))
 
 
 def priced_rows(order):
@@ -386,6 +401,12 @@ def save(order, kind="order"):
 	else:
 		order.save()
 	notify(kind, order=order.name, table=order.table_no, status=order.status, token=order.token)
+	if (order.payment_status == "Paid" or order.status not in OPEN) and frappe.db.exists(
+		"Resto Bill", {"resto_order": order.name, "status": "Paid", "invoice_status": "Pending"}
+	):
+		from resto_pos.invoicing import queue_invoice
+
+		queue_invoice(order.name)
 	return order
 
 
@@ -448,6 +469,9 @@ def split_row(order, row, qty, combo_key=None):
 			"kitchen_status",
 			"kot",
 			"added_by",
+			"discount_percent",
+			"discount_reason",
+			"discount_by",
 		)
 	}
 	return order.append("items", {**values, "qty": qty, "combo_key": combo_key})

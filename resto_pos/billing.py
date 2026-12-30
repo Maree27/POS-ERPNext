@@ -2,7 +2,7 @@
 
 An order has one bill by default. Splitting it creates several, each with its own dishes, so every
 guest can pay for what they ate. Each bill takes any number of payments, such as part cash and part
-card. A paid bill becomes one Sales Invoice (see resto_pos.invoicing).
+card. All bills of an order go on one Sales Invoice once everybody has paid (see resto_pos.invoicing).
 """
 
 import frappe
@@ -49,10 +49,13 @@ def rounding_step():
 	return flt(settings().round_total_to)
 
 
-def totals(subtotal, order_type, discount=0, delivery=0):
-	"""Everything between the dish prices and the amount to pay."""
+def totals(subtotal, order_type, discount=0, delivery=0, item_discount=0):
+	"""Everything between the dish prices and the amount to pay.
+
+	`discount` is what comes off the bill as a whole, after `item_discount` on single dishes.
+	"""
 	conf = settings()
-	discount = money(min(max(discount, 0), subtotal))
+	discount = money(min(max(discount, 0) + flt(item_discount), subtotal))
 	after = money(subtotal - discount)
 	taxes = tax_rows()
 	inclusive = sum(tax.rate for tax in taxes if tax.inclusive)
@@ -69,6 +72,7 @@ def totals(subtotal, order_type, discount=0, delivery=0):
 		total = money(int(exact / step + 0.5) * step)
 	return {
 		"subtotal": money(subtotal),
+		"item_discount": money(item_discount),
 		"discount": discount,
 		"service_charge": service,
 		"delivery_charge": delivery,
@@ -79,17 +83,47 @@ def totals(subtotal, order_type, discount=0, delivery=0):
 
 
 def order_discount(order, subtotal):
+	"""The order's own discount on dishes worth `subtotal`, after any discount on single dishes."""
 	if not flt(order.discount_value):
 		return 0
 	if order.discount_type == "Percent":
 		return subtotal * flt(order.discount_value) / 100
-	return flt(order.discount_value) * subtotal / flt(order.total) if flt(order.total) else 0
+	whole = flt(order.total) - flt(order.item_discount)
+	return flt(order.discount_value) * subtotal / whole if whole else 0
 
 
-def order_totals(order):
-	total = flt(order.total)
-	delivery = flt(order.delivery_charge) if total else 0
-	return totals(total, order.order_type, order_discount(order, total), delivery)
+FIXED = ("subtotal", "item_discount", "discount", "service_charge", "delivery_charge", "tax", "rounding", "total")
+
+
+def fixed_bills(names):
+	"""{order: amounts} of bills that stand as they are: with a payment, or with a discount of their own."""
+	if not names:
+		return {}
+	rows = frappe.db.sql(
+		f"""select resto_order, {", ".join(f"sum({field}) as {field}" for field in FIXED)} from `tabResto Bill`
+		where resto_order in %s and (status in ('Partly Paid', 'Paid') or (status = 'Unpaid' and discount_value > 0))
+		group by resto_order""",
+		[names],
+		as_dict=True,
+	)
+	return {row.resto_order: row for row in rows}
+
+
+def order_totals(order, fixed=None):
+	"""What the whole order comes to: the bills that stand, and the rest at the order's own discount."""
+	if fixed is None:
+		fixed = fixed_bills([order.name])
+	billed = fixed.get(order.name)
+	if not billed:
+		total = flt(order.total)
+		delivery = flt(order.delivery_charge) if total else 0
+		on_dishes = flt(order.item_discount)
+		return totals(total, order.order_type, order_discount(order, total - on_dishes), delivery, on_dishes)
+	rest = max(0, money(flt(order.total) - flt(billed.subtotal)))
+	delivery = max(0, flt(order.delivery_charge) - flt(billed.delivery_charge)) if rest else 0
+	on_dishes = min(rest, max(0, money(flt(order.item_discount) - flt(billed.item_discount))))
+	left = totals(rest, order.order_type, order_discount(order, rest - on_dishes), delivery, on_dishes)
+	return {field: money(left[field] + flt(billed[field])) for field in FIXED}
 
 
 def show_payable(rows):
@@ -106,9 +140,10 @@ def show_payable(rows):
 				[closed],
 			)
 		)
+	fixed = fixed_bills([row.name for row in rows if row.name not in billed])
 	for row in rows:
-		row.total = flt(billed[row.name]) if row.name in billed else order_totals(row)["total"]
-		for field in ("discount_type", "discount_value", "delivery_charge"):
+		row.total = flt(billed[row.name]) if row.name in billed else order_totals(row, fixed)["total"]
+		for field in ("discount_type", "discount_value", "item_discount", "delivery_charge"):
 			row.pop(field, None)
 	return rows
 
@@ -127,32 +162,80 @@ def order_delivery(order, subtotal):
 	return max(0, flt(order.delivery_charge) - charged) * subtotal / open_total if open_total else 0
 
 
-def set_discount(order, kind, value, reason):
+def set_discount(order, kind, value, reason, bill_name=None):
+	"""Give a discount on the whole order, or on the bill of one guest."""
 	if kind not in ("Percent", "Amount"):
 		frappe.throw(_("Choose a percentage or an amount."))
 	value = max(0, flt(value))
-	if any(flt(row.billed_qty) for row in order.items):
+	bill = lock("Resto Bill", bill_name) if bill_name else None
+	if bill and (bill.resto_order != order.name or bill.status != "Unpaid"):
 		frappe.throw(_("A discount cannot change after a payment."))
-	percent = value if kind == "Percent" else (value / flt(order.total) * 100 if flt(order.total) else 0)
-	if percent > 100:
+	if not bill and has_paid_bills(order):
+		frappe.throw(_("Someone has paid already. Give the discount on the bill of one guest."))
+	target = bill or order
+	whole = flt(bill.subtotal) if bill else flt(order.total)
+	base = money(whole - flt(target.item_discount))
+	off = base * value / 100 if kind == "Percent" else value
+	if off - base > SETTLED:
 		frappe.throw(_("The discount is more than the bill."))
+	if value:
+		check_limit((off + flt(target.item_discount)) / whole * 100 if whole else 0)
+		check_reason(reason)
+	values = {
+		"discount_type": kind,
+		"discount_value": value,
+		"discount_reason": cstr(reason).strip()[:140] if value else None,
+		"discount_by": frappe.session.user if value else None,
+	}
+	if not bill:
+		orders.drop_unpaid_bills(order)
+		order.update(values)
+		return
+	if not value:
+		off = order_discount(order, base)
+	bill.update({**values, **totals(whole, order.order_type, off, bill.delivery_charge, bill.item_discount)})
+	bill.flags.ignore_permissions = True
+	bill.save()
+
+
+def check_limit(percent):
 	limit = flt(settings().max_cashier_discount)
-	if percent > limit and not can("discount_over_limit"):
+	if percent - limit > 0.01 and not can("discount_over_limit"):
 		frappe.throw(
-			_("You can give up to {0}%. Ask a cash supervisor or manager for more.").format(limit),
+			_("You can give up to {0}% in all. Ask a cash supervisor or manager for more.").format(f"{limit:g}"),
 			frappe.PermissionError,
 		)
-	if value and not cstr(reason).strip():
+
+
+def check_reason(reason):
+	if not cstr(reason).strip():
 		frappe.throw(_("Enter a reason for the discount."))
+
+
+def set_dish_discount(order, row_name, percent, reason, qty=None):
+	"""Give a percentage off one dish, or off some pieces of it. The rest keep their price."""
+	percent = flt(percent, 2)
+	if not 0 <= percent <= 100:
+		frappe.throw(_("Enter a percentage between 0 and 100."))
+	row = orders.find_row(order, row_name)
+	if row.kitchen_status == "Cancelled" or not orders.free_qty(row):
+		frappe.throw(_("A discount cannot change after a payment."))
+	if percent:
+		check_limit(percent)
+		check_reason(reason)
 	orders.drop_unpaid_bills(order)
-	order.update(
+	part = orders.carve(order, row, qty or orders.free_qty(row))
+	part.update(
 		{
-			"discount_type": kind,
-			"discount_value": value,
-			"discount_reason": cstr(reason).strip()[:140] if value else None,
-			"discount_by": frappe.session.user if value else None,
+			"discount_percent": percent,
+			"discount_reason": cstr(reason).strip()[:140] if percent else None,
+			"discount_by": frappe.session.user if percent else None,
 		}
 	)
+	orders.refresh_totals(order)
+	if percent and flt(order.total):
+		on_dishes = flt(order.item_discount)
+		check_limit((on_dishes + order_discount(order, flt(order.total) - on_dishes)) / flt(order.total) * 100)
 
 
 # Splitting
@@ -216,8 +299,13 @@ def preview(order):
 
 def bill_totals(order, picks):
 	subtotal = sum(money(qty * flt(row.rate)) for row, qty in picks)
+	on_dishes = money(sum(orders.dish_discount(row, qty) for row, qty in picks))
 	return totals(
-		subtotal, order.order_type, order_discount(order, subtotal), order_delivery(order, subtotal)
+		subtotal,
+		order.order_type,
+		order_discount(order, subtotal - on_dishes),
+		order_delivery(order, subtotal),
+		on_dishes,
 	)
 
 
@@ -260,6 +348,8 @@ def make_bill(order, label, picks):
 				"qty": qty,
 				"rate": row.rate,
 				"amount": money(qty * flt(row.rate)),
+				"discount_percent": row.discount_percent,
+				"discount": orders.dish_discount(row, qty),
 				"details": "\n".join(choices.details(order, row)),
 				"addons": choices.pack(choices.sold_addons(order, row)),
 			},
@@ -387,10 +477,6 @@ def settle(order, bill, now):
 			row.kitchen_status = "Served"
 	orders.save(order, kind="payment")
 	close_tickets({row.kot for row in ready})
-	if done and bill.invoice_status == "Pending":
-		from resto_pos.invoicing import queue_invoice
-
-		queue_invoice(bill.name)
 	return bill, tickets
 
 
@@ -451,14 +537,14 @@ def refund(bill_name, reason):
 			"refund_shift": current_shift(),
 		}
 	)
-	if bill.invoice_status == "Created":
-		bill.invoice_status = "Pending"
+	# A bill that is not in the accounts yet never gets there. Otherwise it needs a credit note.
+	bill.update({"invoice_status": "Pending" if bill.invoice else "Not Required", "invoice_error": None})
 	bill.flags.ignore_permissions = True
 	bill.save()
-	if bill.invoice_status == "Pending":
+	if bill.invoice:
 		from resto_pos.invoicing import queue_invoice
 
-		queue_invoice(bill.name)
+		queue_invoice(order.name)
 	notify("payment", order=bill.resto_order)
 	return bill
 

@@ -36,6 +36,7 @@
   "delivery_charge_account",
   "invoice_timing",
   "receipt_section",
+  "receipt_logo",
   "receipt_header",
   "column_break_6",
   "receipt_footer",
@@ -234,8 +235,13 @@
    "label": "Receipt"
   },
   {
-   " phone and tax number.": 1,
-   "description": "Address",
+   "description": "Printed at the top of every receipt. A plain black picture on white prints best.",
+   "fieldname": "receipt_logo",
+   "fieldtype": "Attach Image",
+   "label": "Receipt Logo"
+  },
+  {
+   "description": "Address, phone and tax number.",
    "fieldname": "receipt_header",
    "fieldtype": "Small Text",
    "label": "Receipt Header"
@@ -285,7 +291,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-23 19:30:00.000000",
+ "modified": "2026-12-30 07:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Settings",

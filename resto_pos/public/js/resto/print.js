@@ -1,13 +1,13 @@
-import { boot, money, qty } from "./store";
+import { boot, money, qty, read } from "./store";
 
 const escape = (text) =>
 	String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const lines = (text) => escape(text).replace(/\n/g, "<br>");
 
 const STYLE = `
-	@page { size: 80mm auto; margin: 3mm }
+	@page { size: PAPERmm auto; margin: 3mm }
 	* { box-sizing: border-box }
-	body { width: 74mm; margin: 0; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: #000 }
+	body { width: WIDTHmm; margin: 0; font: 12px/1.4 ui-sans-serif, "Segoe UI", Roboto, Arial, sans-serif; color: #000; font-variant-numeric: tabular-nums }
 	h1 { font-size: 17px; margin: 0 0 2px } h2 { font-size: 22px; margin: 4px 0 }
 	.c { text-align: center } hr { border: 0; border-top: 1px dashed #000; margin: 6px 0 }
 	table { width: 100%; border-collapse: collapse } td { padding: 2px 0; vertical-align: top }
@@ -15,7 +15,29 @@ const STYLE = `
 	small { display: block; font-size: 11px; padding-left: 12px } .big small { padding-left: 0 }
 	.big td { font-size: 15px; font-weight: 700; padding: 4px 0 } .big small { display: block; font-size: 12px; font-weight: 500 }
 	.big p { margin: 3px 0 1px; padding: 2px 6px; border: 1.5px solid #000; font-size: 13px; font-weight: 700 }
-	.t td { font-size: 16px; font-weight: 800 } .page { break-after: page } .page:last-child { break-after: auto }`;
+	.t td { font-size: 16px; font-weight: 800 } .page { break-after: page } .page:last-child { break-after: auto }
+	.logo { display: block; max-width: 44mm; max-height: 24mm; margin: 0 auto 6px; filter: grayscale(1) contrast(1.4) }
+	.name { font-size: 21px; font-weight: 800; line-height: 1.15; letter-spacing: .02em; margin: 0 0 3px }
+	.head { font-size: 11.5px }
+	.number { margin: 9px 0 8px; padding: 5px 8px 6px; border: 2px solid #000; border-radius: 6px; text-align: center }
+	.number span { display: block; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase }
+	.number b { display: block; font-size: 34px; line-height: 1.05; font-weight: 800 }
+	.meta td { padding: 1px 0 } .meta td:last-child { font-weight: 700; white-space: normal }
+	.dishes { margin-top: 8px } .dishes th { font-size: 10.5px; text-align: left; text-transform: uppercase; letter-spacing: .06em; padding: 4px 0; border: solid #000; border-width: 1.5px 0 }
+	.dishes th:last-child { text-align: right } .dishes td { padding: 5px 0 0 } .dishes tr:last-child td { padding-bottom: 6px }
+	.dishes td:first-child, .dishes th:first-child { width: 8mm } .dishes td:first-child, .dishes td:last-child { font-weight: 700 }
+	.dishes td:nth-child(2) { font-weight: 600; padding-right: 6px } .dishes small { padding: 0; font-weight: 400 }
+	.dishes .who td { padding: 8px 0 0; font-size: 13px; font-weight: 800; text-align: left }
+	.sums { border-top: 1px dashed #000; padding-top: 4px }
+	.total { display: flex; justify-content: space-between; align-items: baseline; margin: 5px 0; padding: 6px 0; border: solid #000; border-width: 2px 0; font-size: 21px; font-weight: 800 }
+	.paid { margin: 9px 0 0; text-align: center; font-size: 15px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase }
+	.foot { margin: 10px 0 0; text-align: center; font-size: 12.5px; font-weight: 600 } .bill-no { margin: 6px 0 0; text-align: center; font-size: 10px }`;
+
+/** Most receipt printers take 80 mm paper. Small ones take 58 mm. */
+function style() {
+	const paper = read("narrow-paper") ? 58 : 80;
+	return STYLE.replace("PAPER", paper).replace("WIDTH", paper - 6);
+}
 
 function printHtml(body) {
 	const frame = document.createElement("iframe");
@@ -23,13 +45,18 @@ function printHtml(body) {
 	document.body.append(frame);
 	const doc = frame.contentDocument;
 	doc.open();
-	doc.write(`<!doctype html><meta charset="utf-8"><style>${STYLE}</style>${body}`);
+	doc.write(`<!doctype html><meta charset="utf-8"><style>${style()}</style>${body}`);
 	doc.close();
 	frame.contentWindow.onafterprint = () => frame.remove();
-	setTimeout(() => {
-		frame.contentWindow.focus();
-		frame.contentWindow.print();
-	}, 60);
+	// A logo has to be there before the page goes to the printer, but a broken one must not stop it.
+	const pictures = [...doc.images].map((image) => image.complete || new Promise((done) => (image.onload = image.onerror = done)));
+	const ready = Promise.race([Promise.all(pictures), new Promise((done) => setTimeout(done, 3000))]);
+	ready.then(() =>
+		setTimeout(() => {
+			frame.contentWindow.focus();
+			frame.contentWindow.print();
+		}, 60)
+	);
 	setTimeout(() => frame.remove(), 120000);
 }
 
@@ -56,28 +83,70 @@ export function printTickets(tickets) {
 	);
 }
 
-export function printBill(order, bill, taxes = []) {
-	const row = (label, value, show = true) => (show ? `<tr><td>${escape(label)}</td><td>${money(value)}</td></tr>` : "");
+const plain = (value) => money(value, true);
+const pair = (label, value, show = true) => (show ? `<tr><td>${escape(label)}</td><td>${escape(value)}</td></tr>` : "");
+const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] || 0), 0);
+
+function top(order, facts) {
+	const seat = place(order);
+	return `<div class="c">${boot.receipt_logo ? `<img class="logo" src="${escape(boot.receipt_logo)}" alt="">` : ""}
+		<p class="name">${escape(boot.restaurant_name)}</p><div class="head">${lines(boot.receipt_header)}</div></div>
+		<div class="number"><span>Order</span><b>${escape(order.token)}</b></div>
+		<table class="meta">${pair(order.order_type, seat === order.order_type ? order.channel || "" : seat)}
+		${facts.map(([label, value]) => pair(label, value, value)).join("")}
+		${pair("Served by", order.captain, order.captain)}${pair("Guest", order.customer_name, order.customer_name)}${pair("Phone", order.phone, order.phone)}
+		${pair("Deliver to", order.address, order.delivery_mode === "Delivery" && order.address)}</table>`;
+}
+
+function dishRows(items) {
+	return items
+		.map(
+			(line) => `<tr><td>${qty(line.qty)}</td><td>${escape(line.item_name)}${line.qty > 1 ? `<small>${plain(line.rate)} each</small>` : ""}${(line.details || []).map((text) => `<small>${escape(text)}</small>`).join("")}${
+				line.discount ? `<small>${qty(line.discount_percent)}% discount, −${plain(line.discount)}</small>` : ""
+			}</td><td>${plain(line.amount)}</td></tr>`
+		)
+		.join("");
+}
+
+const dishTable = (body) => `<table class="dishes"><tr><th>Qty</th><th>Dish</th><th>Amount</th></tr>${body}</table>`;
+
+function sums(bills, taxes) {
 	const included = taxes.length && taxes.every((tax) => tax.inclusive);
 	const taxLabel = taxes.map((tax) => `${tax.label} ${tax.rate}%`).join(", ") || "Tax";
-	printHtml(`<div class="c"><h1>${escape(boot.restaurant_name)}</h1>${lines(boot.receipt_header)}</div><hr>
-		<table><tr><td>${escape(place(order))}</td><td>#${escape(order.token)}</td></tr>
-		<tr><td>${escape(bill.label)}</td><td>${escape(bill.paid_at || new Date().toLocaleString())}</td></tr>
-		${[order.customer_name, order.phone, order.delivery_mode === "Delivery" && order.address].filter(Boolean).map((text) => `<tr><td colspan="2" style="text-align:left;white-space:normal">${escape(text)}</td></tr>`).join("")}</table><hr>
-		<table>${bill.items.map((line) => `<tr><td>${qty(line.qty)} × ${escape(line.item_name)}${line.details.map((text) => `<small>${escape(text)}</small>`).join("")}</td><td>${money(line.amount)}</td></tr>`).join("")}</table><hr>
-		<table>${row("Subtotal", bill.subtotal)}${row("Discount", -bill.discount, bill.discount)}
-		${row("Service charge", bill.service_charge, bill.service_charge)}
-		${row("Delivery", bill.delivery_charge, bill.delivery_charge)}
-		${row(included ? taxLabel + " (included)" : taxLabel, bill.tax, bill.tax)}${row("Rounding", bill.rounding, bill.rounding)}
-		<tr class="t"><td>Total</td><td>${money(bill.total)}</td></tr></table>
-		${
-			bill.payments.length
-				? `<hr><table>${bill.payments
-						.map((pay) => row(pay.payer ? `${pay.mode} (${pay.payer})` : pay.mode, pay.tendered) + row("Change", pay.change, pay.change))
-						.join("")}</table>`
-				: `<p class="c">Not paid yet</p>`
-		}
-		<p class="c">${lines(boot.receipt_footer)}</p>`);
+	const of = (field) => Math.round(sum(bills, field) * 100) / 100;
+	const row = (label, value, show = value) => pair(label, plain(value), show);
+	const onDishes = of("item_discount");
+	return `<table class="sums">${row("Subtotal", of("subtotal"), true)}${row("Discount on dishes", -onDishes)}${row("Discount", -(of("discount") - onDishes))}
+		${row("Service charge", of("service_charge"))}${row("Delivery", of("delivery_charge"))}
+		${row(included ? taxLabel + " (included)" : taxLabel, of("tax"))}${row("Rounding", of("rounding"))}</table>
+		<div class="total"><span>Total</span><span>${money(of("total"))}</span></div>`;
+}
+
+const paidRows = (bill) => bill.payments.map((pay) => pair(pay.payer ? `${pay.mode} (${pay.payer})` : pay.mode, plain(pay.tendered ?? pay.amount)) + pair("Change", plain(pay.change), pay.change)).join("");
+
+/** The bill or receipt of one guest, or of everybody together. */
+export function printBill(order, bill, taxes = []) {
+	const left = bill.payments.length ? Math.max(0, Math.round((bill.total - (bill.paid ?? bill.total)) * 100) / 100) : bill.total;
+	const state = bill.status === "Refunded" ? "Refunded" : left > 0 || !bill.payments.length ? "Not paid yet" : "Paid";
+	printHtml(`${top(order, [["Bill for", bill.label], ["Date", bill.paid_at || stamp()], ["Cashier", bill.cashier]])}
+		${dishTable(dishRows(bill.items))}${sums([bill], taxes)}
+		${bill.payments.length ? `<table>${paidRows(bill)}${pair("Left to pay", plain(left), left > 0)}</table>` : ""}
+		<p class="paid">${bill.total || bill.status !== "Paid" ? state : "Paid"}</p>
+		<p class="foot">${lines(boot.receipt_footer)}</p>${bill.name ? `<p class="bill-no">${escape(bill.name)}</p>` : ""}`);
+}
+
+/** One receipt for a whole order, with what each guest had and paid. */
+export function printOrder(order, bills, taxes = []) {
+	const body = bills.map((bill) => `<tr class="who"><td colspan="3">${escape(bill.label)}</td></tr>${dishRows(bill.items)}`).join("");
+	const paid = bills.map((bill) => `<tr><td><b>${escape(bill.label)}</b></td><td><b>${plain(bill.total)}</b></td></tr>${paidRows(bill)}`).join("");
+	printHtml(`${top(order, [["Guests who paid", String(bills.length)], ["Date", bills.at(-1).paid_at || stamp()], ["Cashier", bills.at(-1).cashier]])}
+		${dishTable(body)}${sums(bills, taxes)}<table>${paid}</table>
+		<p class="paid">${order.payment_status === "Paid" ? "Paid" : "Partly paid"}</p><p class="foot">${lines(boot.receipt_footer)}</p>`);
+}
+
+function stamp() {
+	const now = new Date();
+	return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace("T", " ");
 }
 
 /** The closing report of a shift, on receipt paper. */

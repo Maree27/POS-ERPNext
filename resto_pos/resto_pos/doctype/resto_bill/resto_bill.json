@@ -13,7 +13,12 @@
   "business_date",
   "column_break_1",
   "subtotal",
+  "item_discount",
   "discount",
+  "discount_type",
+  "discount_value",
+  "discount_reason",
+  "discount_by",
   "service_charge",
   "delivery_charge",
   "tax",
@@ -96,9 +101,37 @@
    "label": "Subtotal"
   },
   {
+   "description": "Part of the discount below.",
+   "fieldname": "item_discount",
+   "fieldtype": "Currency",
+   "label": "Discount on Dishes"
+  },
+  {
    "fieldname": "discount",
    "fieldtype": "Currency",
    "label": "Discount"
+  },
+  {
+   "fieldname": "discount_type",
+   "fieldtype": "Select",
+   "label": "Own Discount Type",
+   "options": "\nPercent\nAmount"
+  },
+  {
+   "fieldname": "discount_value",
+   "fieldtype": "Float",
+   "label": "Own Discount"
+  },
+  {
+   "fieldname": "discount_reason",
+   "fieldtype": "Data",
+   "label": "Discount Reason"
+  },
+  {
+   "fieldname": "discount_by",
+   "fieldtype": "Link",
+   "label": "Discount By",
+   "options": "User"
   },
   {
    "fieldname": "service_charge",
@@ -227,7 +260,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 12:30:00.000000",
+ "modified": "2026-12-30 07:40:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Bill",

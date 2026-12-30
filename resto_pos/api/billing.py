@@ -3,7 +3,8 @@ from frappe.utils import cint, get_datetime
 
 from resto_pos import billing, orders
 from resto_pos.api.orders import ticket_view, view
-from resto_pos.utils import api, parse
+from resto_pos.permissions import capabilities
+from resto_pos.utils import api, notify, parse, profile
 
 
 def bill_view(bill):
@@ -12,7 +13,11 @@ def bill_view(bill):
 		"label": bill.label,
 		"status": bill.status,
 		"subtotal": bill.subtotal,
+		"item_discount": bill.item_discount,
 		"discount": bill.discount,
+		"discount_type": bill.discount_type,
+		"discount_value": bill.discount_value,
+		"discount_reason": bill.discount_reason,
 		"service_charge": bill.service_charge,
 		"delivery_charge": bill.delivery_charge,
 		"tax": bill.tax,
@@ -20,6 +25,7 @@ def bill_view(bill):
 		"total": bill.total,
 		"paid": bill.paid,
 		"paid_at": str(get_datetime(bill.paid_at))[:16] if bill.paid_at else None,
+		"cashier": frappe.get_cached_value("User", bill.cashier, "full_name") if bill.cashier else None,
 		"invoice": bill.invoice,
 		"items": [
 			{
@@ -29,6 +35,8 @@ def bill_view(bill):
 				"qty": row.qty,
 				"rate": row.rate,
 				"amount": row.amount,
+				"discount_percent": row.discount_percent,
+				"discount": row.discount,
 				"details": (row.details or "").splitlines(),
 			}
 			for row in bill.items
@@ -76,12 +84,31 @@ def split(order, mode, groups=None):
 
 
 @api("discount", write=True)
-def set_discount(order, kind, value, reason=None):
+def set_discount(order, kind, value, reason=None, bill=None):
 	document = orders.load(order)
-	billing.set_discount(document, kind, value, reason)
+	billing.set_discount(document, kind, value, reason, bill)
 	orders.save(document)
 	billing.ensure_bills(document)
 	return checkout_view(document)
+
+
+@api("discount", write=True)
+def set_dish_discount(order, row, percent, reason=None, qty=None):
+	document = orders.load(order)
+	billing.set_dish_discount(document, row, percent, reason, qty)
+	orders.save(document)
+	billing.ensure_bills(document)
+	return checkout_view(document)
+
+
+@api("edit_settings", write=True)
+def switch_on_discounts():
+	"""Turn on "Allow User to Edit Discount" on the POS Profile, which ERPNext leaves off for a new one."""
+	name = profile().name
+	frappe.db.set_value("POS Profile", name, "allow_discount_change", 1)
+	frappe.clear_document_cache("POS Profile", name)
+	notify("permissions")
+	return capabilities()
 
 
 @api("take_payment", write=True)

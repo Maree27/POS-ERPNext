@@ -31,7 +31,7 @@ def get_floor():
 	)
 	open_orders = frappe.db.sql(
 		"""select o.name, o.token, o.table_no, o.party, o.guests, o.status, o.payment_status, o.total,
-			o.order_type, o.discount_type, o.discount_value, o.delivery_charge,
+			o.order_type, o.discount_type, o.discount_value, o.item_discount, o.delivery_charge,
 			o.customer_name, o.opened_at, o.alert, o.home_table, u.full_name as captain,
 			(select min(k.started_at) from `tabResto KOT` k where k.resto_order = o.name
 				and k.kot_type = 'New' and k.status = 'Preparing') as waiting_since

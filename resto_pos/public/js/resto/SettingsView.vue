@@ -51,7 +51,8 @@ export default {
 			outbox,
 			prints: [
 				{ key: "print-kot", label: "Print kitchen tickets when sending", hint: "For kitchens without a screen" },
-				{ key: "print-receipt", label: "Print a receipt after payment", hint: "80 mm paper", usual: !!boot.print_receipt },
+				{ key: "print-receipt", label: "Print a receipt after payment", hint: "On the printer of this device", usual: !!boot.print_receipt },
+				{ key: "narrow-paper", label: "Small receipt paper", hint: "58 mm instead of 80 mm" },
 				...(can("ready_alert")
 					? [
 							{ key: "ready-sound", label: "Sound when food is ready", hint: "With the alert on the screen", usual: true },

@@ -517,8 +517,15 @@ def discounts_refunds(values):
 	], rows(
 		"""select d.business_date, d.kind, d.token, d.bill, d.total, d.amount, d.reason, u.full_name as by_user from (
 			select b.business_date, 'Discount' as kind, b.token, b.name as bill, b.total, b.discount as amount,
-				o.discount_reason as reason, o.discount_by as user
+				coalesce(b.discount_reason, o.discount_reason, d.reason) as reason,
+				coalesce(b.discount_by, o.discount_by, d.user) as user
 			from `tabResto Bill` b join `tabResto Order` o on o.name = b.resto_order
+			left join (
+				select bi.parent, group_concat(distinct concat(oi.item_name, ': ', oi.discount_reason) separator ', ') as reason,
+					max(oi.discount_by) as user
+				from `tabResto Bill Item` bi join `tabResto Order Item` oi on oi.name = bi.order_item
+				where bi.discount > 0 group by bi.parent
+			) d on d.parent = b.name
 			where b.status = 'Paid' and b.discount > 0 and b.business_date between %(start)s and %(end)s
 			union all
 			select b.business_date, 'Refund', b.token, b.name, b.total, b.paid, b.refund_reason, b.refunded_by
@@ -616,7 +623,7 @@ def day_close(values):
 		state = _("Difference") if row.status != "Open" else _("Still open")
 		add(_("Shifts"), f"{row.full_name} · {state}", None, row.difference if row.status != "Open" else None)
 	open_orders = rows(
-		"select name, status, order_type, total, discount_type, discount_value, delivery_charge from `tabResto Order` "
+		"select name, status, order_type, total, discount_type, discount_value, item_discount, delivery_charge from `tabResto Order` "
 		"where status not in ('Completed', 'Cancelled') and business_date <= %(end)s",
 		values,
 	)
