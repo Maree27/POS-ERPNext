@@ -17,24 +17,24 @@ def get_board(station=None):
 	where = """((k.kot_type = 'New' and k.status in %(active)s) or (k.kot_type = 'Cancel' and k.status = 'New'))"""
 	if station:
 		where += " and k.station = %(station)s"
-	tickets = frappe.db.sql(
-		f"""select k.name, k.resto_order as `order`, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party, k.moved_from,
+	query = f"""select k.name, k.resto_order as `order`, k.kot_type, k.station, k.status, k.token, k.order_type, k.table_no, k.party, k.moved_from,
 			k.sent_at, k.started_at, k.cook_time, k.ready_at, k.customer_name, k.promised_at, k.offline, o.delivery_mode,
 			u.full_name as captain, o.channel, o.notes as order_notes
 		from `tabResto KOT` k
 		left join `tabUser` u on u.name = k.captain
 		left join `tabResto Order` o on o.name = k.resto_order
-		where {where} order by k.status = 'Ready', k.sent_at limit %(limit)s""",
-		values,
-		as_dict=True,
-	)
+		where {where} and k.status {{}} 'Ready' order by k.sent_at limit %(limit)s"""
+	# Each half has a limit of its own, so a rush of new orders never hides food that is ready.
+	tickets = [row for half in ("!=", "=") for row in frappe.db.sql(query.format(half), values, as_dict=True)]
 	by_name = {ticket.name: ticket for ticket in tickets}
 	for ticket in tickets:
 		# The timer runs from the moment the kitchen accepts. Before that there is only the waiting time.
 		ticket.waited = seconds_since(ticket.sent_at, now)
 		ticket.age = seconds_since(ticket.started_at, now)
 		# A finished ticket keeps the time it took, so its colour stops changing.
-		ticket.took = seconds_since(ticket.started_at or ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
+		ticket.took = (
+			seconds_since(ticket.started_at or ticket.sent_at, ticket.ready_at) if ticket.ready_at else None
+		)
 		ticket.cook_time = cint(ticket.cook_time)
 		ticket.warn, ticket.late = orders.timer_limits(ticket.station, ticket.cook_time)
 		ticket.due = (
@@ -51,7 +51,19 @@ def get_board(station=None):
 		for row in frappe.get_all(
 			"Resto KOT Item",
 			filters={"parent": ["in", list(by_name)]},
-			fields=["name", "parent", "item_name", "qty", "seat", "notes", "addons", "combo", "done", "cancelled", "reject_reason"],
+			fields=[
+				"name",
+				"parent",
+				"item_name",
+				"qty",
+				"seat",
+				"notes",
+				"addons",
+				"combo",
+				"done",
+				"cancelled",
+				"reject_reason",
+			],
 			order_by="idx asc",
 		):
 			by_name[row.pop("parent")]["items"].append(row)
@@ -101,7 +113,17 @@ def get_served(station=None):
 			{
 				**{
 					field: ticket[field]
-					for field in ("order", "token", "order_type", "table_no", "party", "customer_name", "captain", "channel", "delivery_mode")
+					for field in (
+						"order",
+						"token",
+						"order_type",
+						"table_no",
+						"party",
+						"customer_name",
+						"captain",
+						"channel",
+						"delivery_mode",
+					)
 				},
 				"served_at": str(ticket.served_at)[:16],
 				"parts": [],
@@ -114,7 +136,9 @@ def get_served(station=None):
 				"station": ticket.station,
 				"sent_at": ticket.sent_at.strftime("%H:%M"),
 				"served_at": ticket.served_at.strftime("%H:%M"),
-				"took": seconds_since(ticket.started_at or ticket.sent_at, ticket.ready_at or ticket.served_at),
+				"took": seconds_since(
+					ticket.started_at or ticket.sent_at, ticket.ready_at or ticket.served_at
+				),
 				"warn": warn,
 				"late": late,
 				"items": dishes.get(ticket.name, []),

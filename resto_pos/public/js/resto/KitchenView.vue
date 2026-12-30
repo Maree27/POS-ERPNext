@@ -6,15 +6,15 @@
 				<button role="tab" :aria-selected="!station" :class="{ on: !station }" @click="pick('')">All <small>{{ count("") }}</small></button>
 				<button v-for="row in stations" :key="row.name" role="tab" :aria-selected="station === row.name" :class="{ on: station === row.name }" @click="pick(row.name)">{{ row.name }} <small>{{ count(row.name) }}</small></button>
 			</div>
-			<div class="seg"><button :class="{ on: !served }" :aria-pressed="!served" @click="show(false)">To do</button><button :class="{ on: served }" :aria-pressed="!!served" @click="show(true)">Served{{ served ? ` (${served.orders.length})` : "" }}</button></div>
+			<div class="seg"><button v-for="(label, key) in SECTIONS" :key="key" :class="{ on: section === key }" :aria-pressed="section === key" @click="show(key)">{{ label }}{{ size(key) }}</button></div>
 			<div class="spacer"></div>
-			<ul v-if="!served" class="heat-key" aria-label="Timer colours, counted from Accept">
+			<ul v-if="section === 'todo'" class="heat-key" aria-label="Timer colours, counted from Accept">
 				<li><i class="green"></i>On time</li><li><i class="yellow"></i>{{ limits.warn }} min</li><li><i class="red"></i>{{ limits.late }} min</li>
 			</ul>
 			<button class="btn" :aria-pressed="sound" @click="toggleSound">{{ sound ? "Sound on" : "Sound off" }}</button>
 		</header>
 
-		<template v-if="served">
+		<template v-if="section === 'served' && served">
 			<p class="hint">All orders served today, the latest first.{{ served.more ? " Only the last 1,000 tickets are listed. The rest are under Orders, Previous." : "" }}</p>
 			<div v-if="!served.orders.length" class="empty"><h2>Nothing served yet</h2><p>Orders come here when they are marked as served.</p></div>
 			<div v-else class="kots">
@@ -36,12 +36,13 @@
 			</div>
 		</template>
 		<template v-else>
-		<div v-if="hidden" class="strip info" role="status"><span>Only {{ station }} is shown here. {{ hidden === 1 ? "1 ticket is" : `${hidden} tickets are` }} waiting at other stations.</span><button class="btn" @click="pick('')">Show all</button></div>
-		<div v-if="!loaded" class="skeleton-grid"><i v-for="n in 6" :key="n"></i></div>
+		<div v-if="hidden && section === 'todo'" class="strip info" role="status"><span>Only {{ station }} is shown here. {{ hidden === 1 ? "1 ticket is" : `${hidden} tickets are` }} waiting at other stations.</span><button class="btn" @click="pick('')">Show all</button></div>
+		<div v-if="!loaded || section === 'served'" class="skeleton-grid"><i v-for="n in 6" :key="n"></i></div>
+		<div v-else-if="!tickets.length && section === 'ready'" class="empty"><h2>Nothing is waiting to be served</h2><p>Orders come here when the kitchen marks them as ready, and stay until they are served.</p></div>
 		<div v-else-if="!tickets.length" class="empty"><h2>All caught up</h2><p>New tickets appear here as soon as they are sent.</p></div>
-		<p v-if="tickets.length >= 200" class="strip warn">Showing the 200 oldest tickets. Pick a station to see fewer.</p>
-		<div v-if="tickets.length" class="kots">
-			<article v-for="card in cards" :key="card.key" class="kot" :class="[look(card.parts[0]), { Ready: card.parts.every((kot) => kot.status === 'Ready') }]">
+		<p v-if="tickets.length >= 200 && section !== 'served'" class="strip warn">Showing the 200 oldest tickets. Pick a station to see fewer.</p>
+		<div v-if="tickets.length && section !== 'served'" class="kots">
+			<article v-for="card in cards" :key="card.key" class="kot" :class="look(card.parts[0])">
 				<header>
 					<div class="grow">
 						<h2>{{ place(card.parts[0]) }}<small v-if="card.party"> / {{ card.party }}</small></h2>
@@ -109,6 +110,7 @@ import { ageing, answeredAt, attempt, boot, call, can, heat, onChange, read, spa
 
 const REASONS = ["Meat not available", "Out of stock", "Kitchen too busy", "Station closed", "Note not clear"];
 const RANK = { New: 0, Preparing: 1, Ready: 2 };
+const SECTIONS = { todo: "To do", ready: "Ready", served: "Served" };
 
 export default {
 	data() {
@@ -117,6 +119,8 @@ export default {
 			// A station that was renamed or removed would hide every ticket.
 			station: boot.stations.some((row) => row.name === read("station")) ? read("station") : "",
 			board: [],
+			SECTIONS,
+			section: "todo",
 			served: null,
 			counts: [],
 			loaded: false,
@@ -133,8 +137,8 @@ export default {
 	},
 	computed: {
 		tickets() {
-			// New tickets wait for an answer, so they come first. Then late food, and finished food last
-			return [...this.board].sort((a, b) => (b.kot_type === "Cancel") - (a.kot_type === "Cancel") || RANK[a.status] - RANK[b.status] || (b.age ?? -1) / b.late - (a.age ?? -1) / a.late || b.waited - a.waited);
+			// New tickets wait for an answer, so they come first. Then late food.
+			return this.board.filter((kot) => (kot.status === "Ready") === (this.section === "ready")).sort((a, b) => (b.kot_type === "Cancel") - (a.kot_type === "Cancel") || RANK[a.status] - RANK[b.status] || (b.age ?? -1) / b.late - (a.age ?? -1) / a.late || b.waited - a.waited);
 		},
 		/** One card for each order, so a table shows once with a part for every station and round. */
 		cards() {
@@ -146,7 +150,7 @@ export default {
 				const shared = card.table && cards.some((other) => other !== card && other.table === card.table);
 				card.party = party && (shared || party !== "A") ? party : "";
 				const moved = card.parts.find((kot) => kot.moved_from)?.moved_from;
-				card.facts = [moved && `Moved from table ${moved}`, promised_at && `Ready by ${promised_at}`, customer_name, card.parts.some((kot) => kot.offline) && "Taken offline"].filter(Boolean);
+				card.facts = [moved && `Moved from table ${moved}`, promised_at && `Ready by ${promised_at}`, customer_name, card.parts.some((kot) => kot.offline) && "Taken offline", this.elsewhere(card)].filter(Boolean);
 			}
 			return cards;
 		},
@@ -168,9 +172,26 @@ export default {
 	methods: {
 		span,
 		heat,
-		async show(served) {
-			this.served = null;
-			if (served) this.served = (await attempt("kitchen.get_served", { station: this.station || null })) || null;
+		async show(section) {
+			Object.assign(this, { section, served: null });
+			if (section !== "served") return;
+			const served = await attempt("kitchen.get_served", { station: this.station || null });
+			if (this.section !== "served") return;
+			if (served) this.served = served;
+			else this.section = "todo";
+		},
+		/** How many orders a section holds. Served is counted once it is open. */
+		size(section) {
+			if (section === "served") return this.served ? ` (${this.served.orders.length})` : "";
+			const orders = new Set(this.board.filter((kot) => (kot.status === "Ready") === (section === "ready")).map((kot) => kot.order));
+			return orders.size ? ` (${orders.size})` : "";
+		},
+		/** Says on a card that another part of the same order is in the other section. */
+		elsewhere(card) {
+			const others = this.board.filter((kot) => kot.order === card.key && kot.kot_type === "New" && (kot.status === "Ready") !== (this.section === "ready"));
+			if (!others.length) return null;
+			const dishes = others.flatMap((kot) => kot.items.filter((line) => !line.cancelled).map((line) => line.item_name));
+			return `${this.section === "ready" ? "Not ready yet" : "Already ready"}: ${[...new Set(dishes)].join(", ")}`;
 		},
 		pick(station) {
 			this.station = station;
@@ -184,7 +205,7 @@ export default {
 				if (turn !== this.turn) return; // a newer answer is on its way
 				const known = new Set(this.board.map((row) => row.name));
 				if (this.loaded && this.sound && result.tickets.some((row) => !known.has(row.name))) chime();
-				if (this.served) this.served = await call("kitchen.get_served", { station: this.station || null });
+				if (this.section === "served") this.served = await call("kitchen.get_served", { station: this.station || null });
 				Object.assign(this, { board: result.tickets, counts: result.counts, loaded: true, loadedAt: answeredAt(result) });
 			} catch (error) {
 				if (!this.loaded) toast(error.message, "bad");
