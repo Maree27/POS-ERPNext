@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, now_datetime
 
+from resto_pos import shift_entries
 from resto_pos.billing import is_cash, open_shift_name
 from resto_pos.utils import lock, money, notify, profile, settings
 
@@ -25,6 +26,9 @@ def open_shift(opening_float, beside=False):
 		frappe.throw(_("The opening float cannot be negative."))
 	shift = frappe.new_doc("Resto Shift")
 	shift.update({"cashier": user, "status": "Open", "opened_at": now_datetime(), "opening_float": money(opening_float)})
+	if not beside:
+		shift.entry_status = "Waiting"
+		shift_entries.queue()
 	return save(shift)
 
 
@@ -105,10 +109,13 @@ def close_shift(shift, counted, note):
 		{
 			"status": "Closed",
 			"closed_at": now_datetime(),
+			"closed_by": frappe.session.user,
 			"closing_note": cstr(note).strip()[:500],
 			"difference": money(sum(row.difference for row in shift.counts)),
 		}
 	)
+	if shift.entry_status == "Waiting":
+		shift_entries.queue()
 	return save(shift)
 
 

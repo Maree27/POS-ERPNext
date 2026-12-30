@@ -387,6 +387,28 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
+   "label": "POS Opening Entries",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link",
+   "link_to": "POS Opening Entry"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "POS Closing Entries",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link",
+   "link_to": "POS Closing Entry"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Reservations",
    "link_type": "DocType",
    "show_arrow": 0,
@@ -482,7 +504,7 @@
    "link_to": "Resto Kitchen Station"
   }
  ],
- "modified": "2026-12-30 07:40:00.000000",
+ "modified": "2026-12-30 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto POS",

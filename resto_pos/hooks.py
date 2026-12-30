@@ -44,6 +44,7 @@ scheduler_events = {
 		"*/5 * * * *": [
 			"resto_pos.stock.post_usage",
 			"resto_pos.invoicing.retry_invoices",
+			"resto_pos.shift_entries.sync",
 		]
 	},
 }

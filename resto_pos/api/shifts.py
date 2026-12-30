@@ -21,6 +21,10 @@ def view(shift):
 		"difference": shift.difference,
 		"closing_note": shift.closing_note,
 		"approval_note": shift.approval_note,
+		"closed_by": frappe.get_cached_value("User", shift.closed_by, "full_name") if shift.closed_by else None,
+		"opening_entry": shift.opening_entry,
+		"closing_entry": shift.closing_entry,
+		"entry_error": shift.entry_error if shift.entry_status == "Waiting" else None,
 		"expected": shifts.expected(shift) if open_now else {row.mode_of_payment: row.expected for row in shift.counts},
 		"counted": {row.mode_of_payment: row.counted for row in shift.counts},
 		"movements": [

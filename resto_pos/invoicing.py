@@ -346,6 +346,9 @@ def make_credit_note(bill):
 			"set_posting_time": 1,
 			"posting_date": bill.refunded_at.date(),
 			"posting_time": get_time(bill.refunded_at),
+			# The closing of the shift that gave the money back sets these.
+			"is_created_using_pos": 0,
+			"pos_closing_entry": None,
 			"update_stock": 0,
 			"resto_order": order.name,
 			"resto_order_no": cstr(order.token),

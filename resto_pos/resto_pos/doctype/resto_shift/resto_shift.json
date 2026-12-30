@@ -19,7 +19,14 @@
   "column_break_2",
   "approved_by",
   "approved_at",
-  "approval_note"
+  "approval_note",
+  "erpnext_section",
+  "opening_entry",
+  "closing_entry",
+  "column_break_3",
+  "entry_status",
+  "entry_error",
+  "closed_by"
  ],
  "fields": [
   {
@@ -115,12 +122,60 @@
    "fieldname": "approval_note",
    "fieldtype": "Small Text",
    "label": "Approval Note"
+  },
+  {
+   "fieldname": "erpnext_section",
+   "fieldtype": "Section Break",
+   "label": "ERPNext"
+  },
+  {
+   "fieldname": "opening_entry",
+   "fieldtype": "Link",
+   "label": "POS Opening Entry",
+   "options": "POS Opening Entry",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "closing_entry",
+   "fieldtype": "Link",
+   "label": "POS Closing Entry",
+   "options": "POS Closing Entry",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "entry_status",
+   "fieldtype": "Select",
+   "label": "Entries in ERPNext",
+   "options": "\nWaiting\nDone",
+   "read_only": 1,
+   "no_copy": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "entry_error",
+   "fieldtype": "Small Text",
+   "label": "Waiting For",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Closed By",
+   "options": "User",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 06:00:00.000000",
+ "modified": "2026-12-30 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Shift",

@@ -2,7 +2,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
-from resto_pos import invoicing, menu, pin, stock
+from resto_pos import invoicing, menu, pin, shift_entries, stock
 from resto_pos.api import billing, boot, floor, kitchen, offline, orders, reservations, shifts, staff
 from resto_pos.api import pin as pin_api
 from resto_pos.api import stock as stock_api
@@ -1260,6 +1260,59 @@ class TestRestaurant(IntegrationTestCase):
 		conf.save()
 		self.assertEqual(business_date(frappe.utils.get_datetime("2026-12-23 02:10:00")), "2026-12-22")
 		self.assertEqual(business_date(frappe.utils.get_datetime("2026-12-23 04:10:00")), "2026-12-23")
+
+	def test_shift_shows_in_erpnext(self):
+		self.close_every_shift()
+		frappe.db.sql("update `tabResto Shift` set entry_status = ''")
+		# Anything another test left in ERPNext is not part of this one.
+		frappe.db.sql("update `tabPOS Opening Entry` set status = 'Closed' where status = 'Open'")
+		self.as_user("supervisor")
+		shift = shifts.open_shift(500)["name"]
+		shift_entries.sync()
+		entry = frappe.get_doc("POS Opening Entry", frappe.db.get_value("Resto Shift", shift, "opening_entry"))
+		self.assertEqual((entry.status, entry.user, entry.owner), ("Open", USERS["supervisor"], USERS["supervisor"]))
+		self.assertEqual(sum(row.opening_amount for row in entry.balance_details), 500)
+
+		order = self.order([{"item": "French Fries", "qty": 2}])
+		bill = billing.open_checkout(order["name"])["bills"][0]["name"]
+		self.pay(order["name"], bill, ("Card", 340), ("Cash", 300))
+		expected = shifts.get_shifts()["open"]["expected"]
+		self.assertEqual((expected["Cash"], expected["Card"]), (800, 340))
+		self.as_user("cashier")
+		with self.assertRaises(frappe.PermissionError):
+			shifts.close_shift(shift, expected)
+		self.as_user("manager")
+		shifts.close_shift(shift, {**expected, "Cash": 790})
+		closing = lambda: frappe.db.get_value("Resto Shift", shift, "closing_entry")  # noqa: E731
+		# It waits for the Sales Invoice, and the next shift waits for it.
+		following = shifts.open_shift(100)["name"]
+		shift_entries.sync()
+		self.assertIsNone(closing())
+		self.assertIn("1 paid orders", frappe.db.get_value("Resto Shift", shift, "entry_error"))
+		self.assertIsNone(frappe.db.get_value("Resto Shift", following, "opening_entry"))
+		invoicing.book(order["name"])
+		count = frappe.db.count("Sales Invoice")
+		shift_entries.sync()
+		done = frappe.get_doc("POS Closing Entry", closing())
+		invoice = frappe.db.get_value("Resto Bill", bill, "invoice")
+		self.assertEqual((done.docstatus, done.status, done.owner), (1, "Submitted", USERS["manager"]))
+		self.assertEqual([row.sales_invoice for row in done.sales_invoices], [invoice])
+		self.assertEqual(done.grand_total, 640)
+		rows = {row.mode_of_payment: row for row in done.payment_reconciliation}
+		self.assertEqual((rows["Cash"].opening_amount, rows["Cash"].expected_amount, rows["Cash"].closing_amount, rows["Cash"].difference), (500, 800, 790, -10))
+		self.assertEqual(frappe.db.count("Sales Invoice"), count)  # nothing is invoiced twice
+		self.assertEqual(frappe.db.get_value("POS Opening Entry", entry.name, "status"), "Closed")
+		self.assertTrue(frappe.db.get_value("Resto Shift", following, "opening_entry"))
+
+		# Money given back in the next shift belongs to the closing of that one.
+		billing.refund(bill, "Cold")
+		invoicing.book(order["name"])
+		shifts.close_shift(following, shifts.get_shifts()["open"]["expected"])
+		shift_entries.sync()
+		self.assertIsNone(frappe.db.get_value("Resto Shift", following, "entry_error"))
+		later = frappe.get_doc("POS Closing Entry", frappe.db.get_value("Resto Shift", following, "closing_entry"))
+		self.assertEqual([row.sales_invoice for row in later.sales_invoices], [frappe.db.get_value("Resto Bill", bill, "credit_note")])
+		self.assertEqual(later.grand_total, -640)
 
 	def test_shift_report(self):
 		self.as_user("manager")
