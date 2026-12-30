@@ -179,7 +179,13 @@ def invoices_of(shift, entry):
 		from `tabSales Invoice`
 		where docstatus = 1 and is_pos = 1 and pos_profile = %(profile)s and coalesce(pos_closing_entry, '') = ''
 			and coalesce(resto_order, '') != '' and timestamp(posting_date, posting_time) <= %(end)s
-			and (timestamp(posting_date, posting_time) >= %(start)s or creation >= %(late)s)
+			and (timestamp(posting_date, posting_time) >= %(start)s or (creation >= %(late)s and exists (
+				select 1 from `tabResto Bill` b
+				join `tabResto Shift` s on s.entry_status != '' and (s.name = b.refund_shift or s.name in (
+					select p.shift from `tabResto Bill Payment` p where p.parent = b.name
+				))
+				where b.invoice = `tabSales Invoice`.name or b.credit_note = `tabSales Invoice`.name
+			)))
 		order by posting_date, posting_time, name""",
 		{"profile": entry.pos_profile, "start": start, "end": shift.closed_at, "late": last or shift.closed_at},
 		as_dict=True,
