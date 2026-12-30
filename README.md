@@ -12,12 +12,14 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 - **Add-ons:** extras such as extra cheese, or a required choice such as spice level. Each one has its own price and can use stock.
 - **Combos:** meal deals at one price, with choices for the guest. A burger can be turned into its meal with one tap. Each dish goes to its own kitchen station and uses its own recipe.
 - **Kitchen notes:** a note on every dish, typed or picked from quick notes, also on each dish inside a combo. It can change until the kitchen accepts the dish, and it shows on the kitchen screen and the printed ticket. Edit the quick notes in Resto Settings.
-- **Kitchen (KOT):** one board per station. The kitchen accepts a ticket, or rejects dishes with a reason that the captain sees at once. The timer starts when the kitchen accepts, and turns green, yellow and red. Limits are set per station.
+- **Kitchen (KOT):** one board per station. The kitchen accepts a ticket, or rejects dishes with a reason. Captains, cashiers, cash supervisors and managers see the reason at once, and Orders has a list of everything rejected with the date, time and who did it. Served orders are listed under Served. The timer starts when the kitchen accepts, and turns green, yellow and red. Limits are set per station.
 - **Ready alerts:** when food is ready to serve, the chosen roles get a message with a sound. Captains get it from the start. Tick other roles under Settings > Permissions.
 - **Excel upload:** dishes, prices, add-ons and combos in one file, with a check before anything is saved.
 - **Billing:** one bill, by person, by dish or evenly. Any bill can be paid partly in cash and partly by card.
 - **Recipe stock:** a dish with a BOM uses up its ingredients. A cheeseburger takes a bun, a patty and cheese out of stock.
-- **Shifts:** opening cash, cash in and out, a note and coin count at closing, a printed shift report and supervisor approval.
+- **Sign in with a PIN:** staff choose their name and enter 4 digits. A manager gives each person a PIN under Settings, Staff, and allows PINs on each device once under Settings. After 5 wrong tries a PIN waits 10 minutes, and after 15 a manager has to set a new one. System Managers always use their password.
+- **Cooking times:** a dish can have its own time, from minutes to 48 hours, under Settings, Cooking times, or in the Excel menu file. A dish slower than the red limit gets its own part on the kitchen card, so quick dishes go out first. It turns yellow when its time is over and red a quarter later.
+- **Shifts:** the POS asks for the shift first. A cash supervisor or manager opens it, then everyone can take orders and payments in that one shift. Opening cash, cash in and out, a note and coin count at closing, a printed shift report and supervisor approval.
 - **Previous orders:** search every closed order by date, number, table, guest or phone, print it again or order the same again.
 - **Staff and permissions:** add people, give them roles, and tick what each role may do.
 - **Offline:** the page opens and takes orders and payments without a connection, and sends them when it is back.
@@ -139,7 +141,8 @@ These are the standard permissions. A manager can change them under Settings, Pe
 | Take orders, reserve tables | ✓ | ✓ | ✓ | ✓ | |
 | Move, join and split tables, merge orders | ✓ | | ✓ | ✓ | |
 | Split a bill | ✓ | ✓ | ✓ | ✓ | |
-| Take payment, run a shift | | ✓ | ✓ | ✓ | |
+| Take payment | | ✓ | ✓ | ✓ | |
+| Open and close the shift | | | ✓ | ✓ | |
 | Look up all previous orders | | ✓ | ✓ | ✓ | |
 | Discount | | up to the limit | ✓ | ✓ | |
 | Refund, approve shifts, reports | | | ✓ | ✓ | |
@@ -163,7 +166,7 @@ Paying a bill marks it paid at once. A background job then creates and submits t
 
 A combo is one line on the invoice, and add-ons are part of the price of their dish. The line description lists both. Under Dish sales, the money of a combo is on the combo, and its dishes are counted under "Sold in Combos".
 
-Ingredients are counted as used when the order goes to the kitchen (or when paid, if you choose that) and are posted as Stock Entries in batches, normally within five minutes.
+Ingredients leave stock when the kitchen accepts the order. In Resto Settings you can also choose the moment the order is sent, or payment. A dish the kitchen rejects goes back to stock, also after it was accepted. A dish that staff cancel after the kitchen accepted it counts as used, because it was already being cooked. A dish marked as ready or served without being accepted leaves stock at that moment. Ingredients of orders that wait for the kitchen are kept aside, so new orders cannot count on them. Used ingredients and are posted as Stock Entries in batches, normally within five minutes.
 
 ## Known limits
 

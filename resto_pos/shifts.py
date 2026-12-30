@@ -2,18 +2,25 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt, now_datetime
+from frappe.utils import cint, cstr, flt, now_datetime
 
-from resto_pos.billing import is_cash
-from resto_pos.utils import lock, money, notify, profile
+from resto_pos.billing import is_cash, open_shift_name
+from resto_pos.utils import lock, money, notify, profile, settings
 
 
-def open_shift(opening_float):
+def require_open():
+	"""Nothing is sold before a supervisor or manager has opened the shift."""
+	if cint(settings().require_shift) and not open_shift_name():
+		frappe.throw(_("The shift is not open yet. Ask a cash supervisor or manager to open it."), title=_("No Open Shift"))
+
+
+def open_shift(opening_float, beside=False):
+	"""Open the shift that the whole restaurant sells in. `beside` allows a second one, for sample data."""
 	user = frappe.session.user
-	# Lock the user row so a double tap cannot open two shifts.
-	frappe.db.get_value("User", user, "name", for_update=True)
-	if frappe.db.exists("Resto Shift", {"cashier": user, "status": "Open"}):
-		frappe.throw(_("You already have an open shift."))
+	# One row that every opening locks, so two people cannot open a shift at the same moment.
+	frappe.db.get_value("DocType", "Resto Shift", "name", for_update=True)
+	if not beside and open_shift_name():
+		frappe.throw(_("The shift is already open."))
 	if flt(opening_float) < 0:
 		frappe.throw(_("The opening float cannot be negative."))
 	shift = frappe.new_doc("Resto Shift")

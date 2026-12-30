@@ -1,0 +1,20 @@
+{
+ "app": "resto_pos",
+ "creation": "2026-12-30 06:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon": "chart-column",
+ "icon_type": "Link",
+ "idx": 0,
+ "label": "Resto POS Reports",
+ "link_to": "Resto POS",
+ "link_type": "Workspace Sidebar",
+ "modified": "2026-12-30 07:40:00.000000",
+ "modified_by": "Administrator",
+ "name": "Resto POS Reports",
+ "owner": "Administrator",
+ "restrict_removal": 0,
+ "roles": [],
+ "standard": 1
+}

@@ -9,6 +9,7 @@
   "item",
   "menu_name",
   "station",
+  "cook_time",
   "column_break_1",
   "price",
   "online_price",
@@ -53,6 +54,14 @@
    "options": "Resto Kitchen Station",
    "depends_on": "eval:!doc.is_combo",
    "description": "Blank uses the station that cooks its Item Group."
+  },
+  {
+   "fieldname": "cook_time",
+   "fieldtype": "Duration",
+   "label": "Cooking Time",
+   "hide_days": 1,
+   "hide_seconds": 1,
+   "description": "For dishes that need their own time, such as 2 hours. Blank uses the usual kitchen times."
   },
   {
    "fieldname": "column_break_1",
@@ -152,7 +161,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-23 20:00:00.000000",
+ "modified": "2026-12-30 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Menu Item",

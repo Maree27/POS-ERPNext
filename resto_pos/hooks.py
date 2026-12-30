@@ -12,6 +12,7 @@ add_to_apps_screen = [
 		"logo": "/assets/resto_pos/images/logo.svg",
 		"title": "Resto POS",
 		"route": "/resto",
+		"desk_route": "/desk/resto-pos",
 		"has_permission": "resto_pos.permissions.has_app_permission",
 	}
 ]

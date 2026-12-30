@@ -8,7 +8,7 @@
 			<li>Opening cash<b>{{ $money(shift.opening_float) }}</b></li>
 			<li v-for="(row, index) in shift.movements" :key="index"><span>{{ row.reason }} <small class="muted">{{ row.at.slice(11) }}</small></span><b>{{ row.direction === "In" ? "+" : "−" }}{{ $money(row.amount) }}</b></li>
 		</ul>
-		<p v-if="shift.closing_note" class="hint">Cashier: {{ shift.closing_note }}</p>
+		<p v-if="shift.closing_note" class="hint">Closing note: {{ shift.closing_note }}</p>
 		<p v-if="shift.approval_note" class="hint">Approval: {{ shift.approval_note }}</p>
 	</div>
 </template>

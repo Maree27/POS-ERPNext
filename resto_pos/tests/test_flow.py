@@ -2,8 +2,9 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
-from resto_pos import invoicing, menu, stock
+from resto_pos import invoicing, menu, pin, stock
 from resto_pos.api import billing, boot, floor, kitchen, offline, orders, reservations, shifts, staff
+from resto_pos.api import pin as pin_api
 from resto_pos.api import stock as stock_api
 from resto_pos.permissions import can
 from resto_pos.reporting import REPORTS, run
@@ -44,6 +45,8 @@ class TestRestaurant(IntegrationTestCase):
 		self.floor = frappe.get_doc({"doctype": "Resto Floor", "floor_name": frappe.generate_hash(length=8)}).insert()
 		self.table = self.make_table()
 		self.addCleanup(frappe.set_user, "Administrator")
+		# Nothing is sold without a shift.
+		self.open_shift()
 
 	def make_table(self, seats=4):
 		return (
@@ -68,8 +71,13 @@ class TestRestaurant(IntegrationTestCase):
 		return orders.submit(details=details, lines=lines, send=send)
 
 	def open_shift(self, opening=1000):
-		mine = shifts.get_shifts()["mine"]
-		return mine or shifts.open_shift(opening)
+		"""The open shift of the restaurant, or a new one that Administrator opens."""
+		user = frappe.session.user
+		frappe.set_user("Administrator")
+		try:
+			return shifts.get_shifts()["open"] or shifts.open_shift(opening)
+		finally:
+			frappe.set_user(user)
 
 	def cook(self, order):
 		for name in frappe.get_all("Resto KOT", {"resto_order": order, "kot_type": "New"}, pluck="name"):
@@ -279,9 +287,9 @@ class TestRestaurant(IntegrationTestCase):
 		bill = billing.open_checkout(order["name"])["bills"][0]["name"]
 		self.pay(order["name"], bill, ("Cash", 960))
 		invoicing.book(bill)
-		cash = shifts.get_shifts()["mine"]["expected"]["Cash"]
+		cash = shifts.get_shifts()["open"]["expected"]["Cash"]
 		billing.refund(bill, "Wrong order")
-		self.assertEqual(shifts.get_shifts()["mine"]["expected"]["Cash"], cash - 960)
+		self.assertEqual(shifts.get_shifts()["open"]["expected"]["Cash"], cash - 960)
 		invoicing.book(bill)
 		note = frappe.db.get_value("Resto Bill", bill, "credit_note")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", note, ["is_return", "grand_total"]), (1, -960))
@@ -294,7 +302,7 @@ class TestRestaurant(IntegrationTestCase):
 		bill = billing.open_checkout(order["name"])["bills"][0]["name"]
 		with self.assertRaises(frappe.PermissionError):
 			self.pay(order["name"], bill, ("Cash", 320))
-		frappe.db.set_value("Resto Shift", {"cashier": USERS["cashier"], "status": "Open"}, "status", "Closed")
+		self.close_every_shift()
 		self.as_user("cashier")
 		with self.assertRaises(frappe.PermissionError):
 			billing.set_discount(order["name"], "Percent", 25, "Friend")
@@ -312,10 +320,11 @@ class TestRestaurant(IntegrationTestCase):
 			floor.get_floor()
 
 	def test_shift_needs_another_person_to_approve(self):
+		self.close_every_shift()
 		self.as_user("supervisor")
-		shift = self.open_shift(500)
+		shift = shifts.open_shift(500)
 		shifts.move_cash(shift["name"], "Out", 200, "Vegetables")
-		expected = shifts.get_shifts()["mine"]["expected"]
+		expected = shifts.get_shifts()["open"]["expected"]
 		closed = shifts.close_shift(shift["name"], {**expected, "Cash": expected["Cash"] - 20})
 		self.assertEqual(closed["difference"], -20)
 		with self.assertRaises(frappe.ValidationError):
@@ -821,6 +830,66 @@ class TestRestaurant(IntegrationTestCase):
 		lost = [row for row in run("cancelled", self.today())[1] if row.token == order["token"]]
 		self.assertEqual({row.kind for row in lost}, {"Kitchen"})
 
+	def test_stock_leaves_when_the_kitchen_accepts(self):
+		conf = frappe.get_single("Resto Settings")
+		conf.deduct_on = "Kitchen Accepts"
+		conf.save()
+		patties = lambda: self.on_hand("Beef Patty")[0]  # noqa: E731
+		before, free = patties(), stock.free(["Beef Patty"])["Beef Patty"]
+		order = self.order([{"item": "Cheese Burger", "qty": 2, "seat": 1}, {"item": "Cheese Burger", "qty": 1, "seat": 2}])
+		ticket = order["tickets"][0]["name"]
+		# Sent: nothing leaves stock, but the next order cannot count on these patties.
+		self.assertEqual(patties(), before)
+		self.assertEqual(stock.free(["Beef Patty"])["Beef Patty"], free - 3)
+		self.as_user("kitchen")
+		single = next(row.name for row in frappe.get_doc("Resto KOT", ticket).items if row.seat == 2)
+		kitchen.reject(ticket, "Meat not available", [single])
+		self.assertEqual(patties(), before)
+		kitchen.set_status(ticket, "Preparing")
+		self.assertEqual(patties(), before - 2)
+		self.assertEqual(stock.free(["Beef Patty"])["Beef Patty"], free - 2)
+		# Taking the accept back returns them. Ready and served do not count them twice.
+		kitchen.set_status(ticket, "New")
+		self.assertEqual(patties(), before)
+		for status in ("Preparing", "Ready", "Preparing", "Ready"):
+			kitchen.set_status(ticket, status)
+		kitchen.serve_ticket(ticket)
+		self.assertEqual(patties(), before - 2)
+
+		# Rejected after accepting: back in stock. Cancelled by staff after accepting: already cooking, so used.
+		for by_kitchen, used in ((True, 0), (False, 1)):
+			start = patties()
+			self.as_user("manager")
+			other = orders.submit(details={"order_type": "Take Away"}, lines=[{"item": "Cheese Burger", "qty": 1}])
+			kitchen.set_status(other["tickets"][0]["name"], "Preparing")
+			self.assertEqual(patties(), start - 1)
+			if by_kitchen:
+				kitchen.reject(other["tickets"][0]["name"], "Burnt")
+			else:
+				orders.cancel_order(other["name"], reason="Guest left")
+			self.assertEqual(patties(), start - used)
+
+	def test_reject_note_and_served_list(self):
+		order = self.order([{"item": "Cheese Burger", "qty": 1}, {"item": "French Fries", "qty": 1}])
+		ticket = order["tickets"][0]["name"]
+		self.as_user("kitchen")
+		burger = next(row.name for row in frappe.get_doc("Resto KOT", ticket).items if row.item == "Cheese Burger")
+		kitchen.reject(ticket, "Meat not available", [burger])
+		for role in ("captain", "cashier", "supervisor", "manager"):
+			self.as_user(role)
+			told = [row.alert for row in boot.pulse()["rejected"] if row.order == order["name"]]
+			self.assertEqual(told, ["Kitchen rejected 1× Cheese Burger: Meat not available"])
+			row = next(row for row in orders.list_rejected()["rejected"] if row.order == order["name"])
+			self.assertEqual((row.dishes, row.reason, row.rejected_by), ("1× Cheese Burger", "Meat not available", "Demo Kitchen"))
+			self.assertIsNotNone(row.rejected_at)
+		self.as_user("kitchen")
+		self.assertEqual(boot.pulse()["rejected"], [])
+		listed = lambda: [row for row in kitchen.get_served()["orders"] if row["order"] == order["name"]]  # noqa: E731
+		self.assertEqual(listed(), [])
+		kitchen.set_status(ticket, "Ready")
+		kitchen.serve_ticket(ticket)
+		self.assertEqual([[dish["item_name"] for dish in part["items"]] for part in listed()[0]["parts"]], [["French Fries"]])
+
 	def test_kitchen_rejects_a_paid_dish(self):
 		self.as_user("supervisor")
 		self.open_shift()
@@ -1054,7 +1123,7 @@ class TestRestaurant(IntegrationTestCase):
 		self.assertEqual(business_date(frappe.utils.get_datetime("2026-12-23 04:10:00")), "2026-12-23")
 
 	def test_shift_report(self):
-		self.as_user("cashier")
+		self.as_user("manager")
 		shift = self.open_shift()
 		before = shifts.report(shift["name"])
 		order = self.order([{"item": "French Fries", "qty": 1}])
@@ -1065,6 +1134,13 @@ class TestRestaurant(IntegrationTestCase):
 		self.as_user("captain")
 		with self.assertRaises(frappe.PermissionError):
 			shifts.report(shift["name"])
+
+	def test_desk_page(self):
+		page = frappe.get_doc("Workspace", "Resto POS")
+		reports = {row.link_to for row in page.links if row.link_type == "Report"}
+		self.assertEqual(len(reports), len(REPORTS))
+		self.assertEqual(frappe.db.count("Report", {"name": ["in", list(reports)], "module": "Resto POS"}), len(REPORTS))
+		self.assertEqual({row.role for row in page.roles}, {"System Manager", "Resto Manager", "Resto Cash Supervisor"})
 
 	def test_reports_run(self):
 		today = str(now_datetime().date())
@@ -1180,3 +1256,86 @@ class TestRestaurant(IntegrationTestCase):
 		second = self.order([{"item": "French Fries", "qty": 1}], table=self.make_table())
 		board = [ticket.order for ticket in kitchen.get_board()["tickets"]]
 		self.assertLess(board.index(second["name"]), board.index(first["name"]))
+
+	def close_every_shift(self):
+		frappe.db.set_value("Resto Shift", {"status": "Open"}, "status", "Closed")
+
+	def test_shift_comes_first(self):
+		self.close_every_shift()
+		order = [{"item": "French Fries", "qty": 1}]
+		for role in ("captain", "cashier"):
+			self.as_user(role)
+			self.assertFalse(boot.boot_data()["shift_open"])
+			with self.assertRaisesRegex(frappe.ValidationError, "shift is not open"):
+				self.order(order)
+			with self.assertRaises(frappe.PermissionError):
+				shifts.open_shift(100)
+			self.assertIn("Demo Manager", shifts.who_opens())
+			self.assertNotIn("Demo Cashier", shifts.who_opens())
+		self.as_user("supervisor")
+		shift = shifts.open_shift(100)
+		with self.assertRaisesRegex(frappe.ValidationError, "already open"):
+			shifts.open_shift(100)
+		# Everyone sells in that shift.
+		self.as_user("captain")
+		self.assertTrue(boot.pulse()["shift"])
+		sold = self.order(order)
+		self.as_user("cashier")
+		bill = billing.split(sold["name"], "single")["bills"][0]
+		self.pay(sold["name"], bill["name"], ("Cash", bill["total"]))
+		self.as_user("manager")
+		self.assertEqual([(row.name, row.amount) for row in shifts.report(shift["name"])["people"]], [("Demo Cashier", bill["total"])])
+		shifts.close_shift(shift["name"], shifts.get_shifts()["open"]["expected"])
+		with self.assertRaises(frappe.ValidationError):
+			self.order(order, table=self.make_table())
+
+	def test_slow_dish_has_its_own_ticket(self):
+		boot.set_cook_time("Chicken Biryani", 120)
+		boot.set_cook_time("Garden Salad", 15)
+		order = self.order([{"item": item, "qty": 1} for item in ("French Fries", "Chicken Biryani", "Garden Salad")])
+		tickets = {ticket["cook_time"]: ticket for ticket in order["tickets"]}
+		self.assertEqual(set(tickets), {15 * 60, 7200})
+		self.assertEqual([row["item_name"] for row in tickets[7200]["items"]], ["Chicken Biryani"])
+		for ticket in tickets.values():
+			kitchen.set_status(ticket["name"], "Preparing")
+		# After half an hour the quick dishes are late and the biryani is not.
+		frappe.db.set_value("Resto KOT", {"resto_order": order["name"]}, "started_at", add_to_date(now_datetime(), minutes=-30))
+		board = {row.name: row for row in kitchen.get_board()["tickets"]}
+		quick, slow = board[tickets[900]["name"]], board[tickets[7200]["name"]]
+		self.assertGreater(quick.age, quick.late)
+		self.assertLess(slow.age, slow.warn)
+		self.assertEqual((slow.warn, slow.late), (7200, 9000))
+		self.assertTrue(slow.due)
+		kitchen.set_status(quick.name, "Ready")
+		self.assertEqual(frappe.db.get_value("Resto KOT", slow.name, "status"), "Preparing")
+		seated = next(row for row in floor.get_floor()["tables"] if row.name == self.table).orders[0]
+		self.assertEqual(seated.cooking["late"], 9000)
+		run("kitchen_speed", self.today())
+		boot.set_cook_time("Chicken Biryani", 0)
+		self.assertEqual(menu.cook_times(["Chicken Biryani"]), {})
+
+	def test_pin(self):
+		captain = USERS["captain"]
+		for code in ("12", "12345", "abcd", "1111", "1234"):
+			with self.assertRaises(frappe.ValidationError):
+				pin.set_pin(captain, code)
+		with self.assertRaises(frappe.ValidationError):
+			pin.set_pin("Administrator", "4826")
+		pin.set_pin(captain, "4826")
+		self.assertIn(captain, [row.name for row in pin.people()])
+		self.assertTrue(pin.try_pin(captain, "4826")["ok"])
+		for _try in range(5):
+			self.assertFalse(pin.try_pin(captain, "0000")["ok"])
+		# Locked, also for the right PIN.
+		self.assertIn("minutes", pin.try_pin(captain, "4826")["message"])
+		frappe.db.set_value("Resto Staff PIN", captain, {"failed": 14, "locked_until": None})
+		pin.try_pin(captain, "0000")
+		frappe.db.set_value("Resto Staff PIN", captain, "locked_until", None)
+		self.assertIn("manager", pin.try_pin(captain, "4826")["message"])
+		pin.set_pin(captain, "7391")
+		self.assertTrue(pin.try_pin(captain, "7391")["ok"])
+		self.assertFalse(pin.try_pin(USERS["cashier"], "7391")["ok"])
+		with self.assertRaises(frappe.PermissionError):
+			pin_api.sign_in(captain, "7391")  # not from a device that was set up
+		pin.remove_pin(captain)
+		self.assertNotIn(captain, [row.name for row in pin.people()])

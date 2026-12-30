@@ -30,7 +30,9 @@ def get_staff(search=None):
 		filters={"parenttype": "User", "parent": ["in", [user.name for user in users] or [""]]},
 		fields=["parent", "role"],
 	)
+	pins = set(frappe.get_all("Resto Staff PIN", pluck="name"))
 	for user in users:
+		user.has_pin = user.name in pins
 		roles = {row.role for row in held if row.parent == user.name}
 		user.roles = [role for role in permissions.ROLES if role in roles]
 		user.locked = "System Manager" in roles

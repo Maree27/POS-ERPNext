@@ -8,20 +8,35 @@
 				</button>
 			</div>
 			<div class="spacer"></div>
-			<div class="seg"><button :class="{ on: when === 'open' }" @click="pick({ when: 'open' })">Open</button><button :class="{ on: when === 'closed' }" @click="pick({ when: 'closed' })">Previous</button></div>
+			<div class="seg"><button :class="{ on: when === 'open' }" @click="pick({ when: 'open' })">Open</button><button :class="{ on: when === 'closed' }" @click="pick({ when: 'closed' })">Previous</button><button :class="{ on: when === 'rejected' }" @click="pick({ when: 'rejected' })">Rejected</button></div>
 			<label class="search"><Icon name="search" /><span class="sr">Search orders</span><input v-model="search" type="search" placeholder="Number, table, guest or phone" @input="later" /></label>
 		</header>
 
-		<div v-if="when === 'closed'" class="filters">
+		<div v-if="when !== 'open'" class="filters">
 			<template v-if="$can('view_history')">
 				<div class="seg"><button v-for="row in ranges" :key="row.label" :class="{ on: from === row.from && to === row.to }" @click="pick({ from: row.from, to: row.to })">{{ row.label }}</button></div>
 				<div class="day"><label><span class="sr">From</span><input v-model="from" type="date" @change="pick({})" /></label><span>to</span><label><span class="sr">To</span><input v-model="to" type="date" @change="pick({})" /></label></div>
 			</template>
-			<p v-else class="hint">Orders closed in the last 24 hours.</p>
-			<div class="seg"><button v-for="(label, value) in { '': 'All', Completed: 'Completed', Cancelled: 'Cancelled' }" :key="value" :class="{ on: status === value }" @click="pick({ status: value })">{{ label }}</button></div>
-			<p v-if="summary" class="muted"><b>{{ summary.orders }}</b> orders, <b>{{ $money(summary.total) }}</b><template v-if="summary.cancelled">, {{ summary.cancelled }} cancelled</template></p>
+			<p v-else class="hint">{{ when === "closed" ? "Orders closed in the last 24 hours." : "Rejected today." }}</p>
+			<div v-if="when === 'closed'" class="seg"><button v-for="(label, value) in { '': 'All', Completed: 'Completed', Cancelled: 'Cancelled' }" :key="value" :class="{ on: status === value }" @click="pick({ status: value })">{{ label }}</button></div>
+			<p v-if="summary && when === 'closed'" class="muted"><b>{{ summary.orders }}</b> orders, <b>{{ $money(summary.total) }}</b><template v-if="summary.cancelled">, {{ summary.cancelled }} cancelled</template></p>
 		</div>
 		<div v-if="!loaded" class="skeleton-grid"><i v-for="n in 9" :key="n"></i></div>
+		<template v-else-if="when === 'rejected'">
+			<div v-if="!turnedDown.length" class="empty"><h2>The kitchen rejected nothing</h2><p>{{ search ? "No rejected order matches." : "Rejected dishes are listed here with the reason." }}</p></div>
+			<div v-else class="table-wrap">
+				<table class="data rejected">
+					<thead><tr><th>Date and time</th><th>Order</th><th>Dishes</th><th>Reason</th><th>Rejected by</th><th>Captain</th></tr></thead>
+					<tbody>
+						<tr v-for="(row, index) in turnedDown" :key="index" @click="go('order', row.order)">
+							<td>{{ dateTime(row.rejected_at) }}</td>
+							<td><button class="link">{{ title(row) }}</button><small>#{{ row.token }}<template v-if="row.customer_name"> · {{ row.customer_name }}</template></small></td>
+							<td>{{ row.dishes }}</td><td class="bad">{{ row.reason }}</td><td>{{ row.rejected_by }}<small>{{ row.station }}</small></td><td>{{ row.captain }}</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+		</template>
 		<div v-else-if="!shown.length" class="empty">
 			<h2>{{ search ? "No order matches" : when === "open" ? "No open orders" : "No previous orders in these dates" }}</h2>
 			<p>{{ search ? "Try the number on the ticket, or the table name." : "Start one from Tables." }}</p>
@@ -35,6 +50,7 @@
 					<span v-if="row.local" class="pill Sent">On this device</span>
 					<span v-if="wait(row) !== null" class="timer" :class="tone(row)">{{ $clock(wait(row)) }}</span>
 				</span>
+				<span v-if="row.alert" class="bad">{{ row.alert }}</span>
 				<span class="muted">#{{ row.token }}<template v-if="row.customer_name"> · {{ row.customer_name }}</template><template v-if="row.phone"> · {{ row.phone }}</template><template v-if="row.channel_ref"> · {{ row.channel_ref }}</template></span>
 				<span v-if="row.promised_at && when === 'open'" :class="row.promised_in < 0 ? 'bad' : ''"><b>Ready by {{ row.promised_at.slice(11, 16) }}</b><template v-if="row.promised_in < 0">, late</template></span>
 				<span class="order-top">
@@ -49,7 +65,7 @@
 </template>
 
 <script>
-import { ageing, answeredAt, call, go, heat, onChange, toast, tradingDay } from "./store";
+import { ageing, answeredAt, call, go, mostUrgent, onChange, toast, tradingDay } from "./store";
 import { localOrders, onSent } from "./offline";
 
 export default {
@@ -75,6 +91,7 @@ export default {
 			summary: null,
 			search: "",
 			orders: [],
+			rejected: [],
 			counts: {},
 			more: false,
 			pages: 1,
@@ -87,7 +104,11 @@ export default {
 		shown() {
 			if (this.when !== "open") return this.orders;
 			const local = localOrders().filter((order) => order.status !== "Completed" && (!this.type || order.order_type === this.type));
-			return [...local.map((order) => ({ ...order, total: order.totals.total, dishes: order.items.reduce((sum, row) => sum + row.qty, 0), waiting_seconds: null })), ...this.orders];
+			return [...local.map((order) => ({ ...order, total: order.totals.total, dishes: order.items.reduce((sum, row) => sum + row.qty, 0), cooking: null })), ...this.orders];
+		},
+		turnedDown() {
+			const text = this.search.trim().replace("#", "").toLowerCase();
+			return this.rejected.filter((row) => (!this.type || row.order_type === this.type) && (!text || [row.token, row.table_no, row.customer_name, row.dishes, row.reason].join(" ").toLowerCase().includes(text)));
 		},
 		total() {
 			return Object.values(this.counts).reduce((sum, count) => sum + count, 0);
@@ -116,6 +137,11 @@ export default {
 		async load() {
 			const ticket = (this.ticket = (this.ticket || 0) + 1);
 			try {
+				if (this.when === "rejected") {
+					const { rejected } = await call("orders.list_rejected", { from_date: this.from, to_date: this.to });
+					if (ticket === this.ticket) Object.assign(this, { rejected, more: false, loaded: true });
+					return;
+				}
 				let orders = [];
 				let result;
 				let first;
@@ -134,6 +160,7 @@ export default {
 		fetchPage(start) {
 			return call("orders.list_orders", { order_type: this.type || null, state: this.when, search: this.search || null, start, ...(this.when === "closed" ? { from_date: this.from, to_date: this.to, status: this.status || null } : {}) });
 		},
+		dateTime: (at) => new Date(at.replace(" ", "T")).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
 		loadMore() {
 			this.pages++;
 			this.load();
@@ -143,10 +170,10 @@ export default {
 			return row.channel || row.order_type;
 		},
 		wait(row) {
-			return row.waiting_seconds === null ? null : ageing(row.waiting_seconds, this.loadedAt);
+			return mostUrgent([row], this.loadedAt)?.wait ?? null;
 		},
 		tone(row) {
-			return heat(this.wait(row));
+			return mostUrgent([row], this.loadedAt)?.tone;
 		},
 		age(row) {
 			return ageing(row.open_seconds, this.loadedAt);

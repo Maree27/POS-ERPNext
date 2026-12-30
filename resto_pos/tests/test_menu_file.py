@@ -3,7 +3,7 @@ import base64
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from resto_pos import billing, menu, menu_file, menu_sheet, sample
+from resto_pos import billing, menu, menu_file, menu_sheet, sample, shifts
 from resto_pos import orders as lifecycle
 from resto_pos.api import boot, kitchen, orders
 from resto_pos.api import menu_file as api
@@ -26,6 +26,8 @@ class TestMenuFile(IntegrationTestCase):
 	def setUp(self):
 		self.addCleanup(frappe.set_user, "Administrator")
 		self.tag = frappe.generate_hash(length=6)
+		if not billing.open_shift_name():
+			shifts.open_shift(0)
 		self.number = 100000 + frappe.db.count("Item") * 7
 
 	def check(self, **sheets):
@@ -138,6 +140,8 @@ class TestMenuFile(IntegrationTestCase):
 
 	def test_sample_data_comes_and_goes(self):
 		self.without_sample()
+		if not billing.open_shift_name():
+			shifts.open_shift(0)
 		tables = ("Item", "Item Price", "Item Group", "Resto Menu Item", "Resto Add-on Group", "Resto Table", "Resto Floor", "Resto Order", "Resto Order Item", "Resto Bill", "Resto Bill Item", "Resto Bill Payment", "Resto KOT", "Resto KOT Item", "Resto Reservation", "Resto Shift", "Resto Shift Count", "User", "Sales Invoice", "Stock Entry", "Resto Ingredient Usage")
 		count = lambda: {table: frappe.db.count(table) for table in tables}  # noqa: E731
 		before = count()
@@ -162,6 +166,8 @@ class TestMenuFile(IntegrationTestCase):
 		self.without_sample()
 		with self.patch_days(1):
 			sample.load()
+		if not billing.open_shift_name():
+			shifts.open_shift(0)
 		fries, soup = sample.code_of("Truffle Fries"), sample.code_of("French Onion Soup")
 		order = orders.submit(
 			details={"order_type": "Take Away", "customer_name": "Test", "phone": "0300"}, lines=[{"item": fries, "qty": 1}]
@@ -203,10 +209,10 @@ class TestMenuFile(IntegrationTestCase):
 		row = self.on_board(ticket)
 		self.assertIsNone(row.age)
 		self.assertGreaterEqual(row.waited, 1790)
-		self.assertIsNone(self.listed(order["name"]).waiting_seconds)
+		self.assertIsNone(self.listed(order["name"]).cooking)
 		kitchen.set_status(ticket, "Preparing")
 		self.assertLess(self.on_board(ticket).age, 60)
-		self.assertLess(self.listed(order["name"]).waiting_seconds, 60)
+		self.assertLess(self.listed(order["name"]).cooking["seconds"], 60)
 		self.assertNotIn(ticket, [row.ticket for row in boot.pulse()["ready"]])
 		kitchen.set_status(ticket, "Ready")
 		self.assertLess(self.on_board(ticket).took, 60)
@@ -226,3 +232,7 @@ class TestMenuFile(IntegrationTestCase):
 
 	def listed(self, order):
 		return next(row for row in orders.list_orders(search="Test")["orders"] if row.name == order)
+
+	def test_cooking_time_words(self):
+		for text, minutes in ((45, 45), ("2h", 120), ("1h 30m", 90), ("90 min", 90), ("1:30", 90), ("02:30:00", 150), ("1.5 hours", 90), ("soon", None), ("-5", None)):
+			self.assertEqual(menu_file.minutes_of(text), minutes, text)

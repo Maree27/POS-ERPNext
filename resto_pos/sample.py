@@ -288,7 +288,7 @@ class Loader:
 			return
 		cashier = "cashier1" if days_ago % 2 else "cashier2"
 		with as_someone(self.staff[cashier]):
-			shift = shifts.open_shift(200 if frappe.db.get_default("currency") not in RUPEES else 20000)
+			shift = shifts.open_shift(200 if frappe.db.get_default("currency") not in RUPEES else 20000, beside=True)
 		remember("Resto Shift", shift.name)
 		opened = min(noon - timedelta(minutes=30), times[0] - timedelta(minutes=10))
 		frappe.db.set_value("Resto Shift", shift.name, "opened_at", opened)
@@ -298,14 +298,15 @@ class Loader:
 			# Tables take turns, so no two parties sit at one table at a time.
 			self.visit(moment, tables[(number + days_ago) % len(tables)], number, cashier)
 			commit()
-		if not days_ago:
-			return
 		shift.reload()
 		expected = shifts.expected(shift)
 		cash = shifts.cash_mode(expected)
 		counted = {mode: amount - (50 if mode == cash and days_ago % 5 == 0 else 0) for mode, amount in expected.items()}
 		with as_someone(self.staff[cashier]):
 			shifts.close_shift(shift, counted, "")
+		if not days_ago:
+			# Today's waits for approval, and the first real order still needs its own shift.
+			return
 		closed = noon.replace(hour=23, minute=45)
 		frappe.db.set_value(
 			"Resto Shift",

@@ -203,8 +203,9 @@ def kitchen_speed(values):
 			sum(t.minutes >= t.late) as late
 		from (
 			select k.station, timestampdiff(second, coalesce(k.started_at, k.sent_at), k.ready_at) / 60 as minutes,
-				coalesce(nullif(s.warn_minutes, 0), %(warn)s) as warn,
-				coalesce(nullif(s.late_minutes, 0), %(late)s) as late
+				if(k.cook_time > 0, k.cook_time / 60, coalesce(nullif(s.warn_minutes, 0), %(warn)s)) as warn,
+				if(k.cook_time > 0, (k.cook_time + greatest(300, k.cook_time / 4)) / 60,
+					coalesce(nullif(s.late_minutes, 0), %(late)s)) as late
 			from `tabResto KOT` k left join `tabResto Kitchen Station` s on s.name = k.station
 			where k.kot_type = 'New' and k.ready_at is not null
 			and k.sent_at >= %(since)s and k.sent_at < %(until)s
@@ -504,6 +505,37 @@ def cancelled(values):
 	)
 
 
+def rejected(values):
+	"""What the kitchen turned down: one row for each time it did."""
+	return [
+		column("rejected_at", _("Date and Time"), "Datetime", 160),
+		column("token", _("Order"), "Data", 80),
+		column("order_type", _("Type"), "Data", 100),
+		column("table_no", _("Table"), "Data", 80),
+		column("dishes", _("Dishes"), "Data", 240),
+		column("reason", _("Reason"), "Data", 220),
+		column("rejected_by", _("Rejected By"), "Data", 140),
+		column("station", _("Station"), "Data", 100),
+		column("captain", _("Captain"), "Data", 140),
+		column("customer_name", _("Guest"), "Data", 140),
+	], rows(
+		"""select min(coalesce(i.rejected_at, k.rejected_at, k.modified)) as rejected_at, k.resto_order as `order`, k.token,
+			k.order_type, k.table_no, k.party, k.station, k.customer_name, i.reject_reason as reason,
+			group_concat(concat(cast(i.qty as signed), '× ', i.item_name) order by i.idx separator ', ') as dishes,
+			c.full_name as captain, r.full_name as rejected_by
+		from `tabResto KOT Item` i join `tabResto KOT` k on k.name = i.parent
+		left join `tabUser` c on c.name = k.captain
+		left join `tabUser` r on r.name = coalesce(i.rejected_by, k.rejected_by)
+		where coalesce(i.reject_reason, '') != '' and k.modified >= %(since)s
+			and coalesce(i.rejected_at, k.rejected_at, k.modified) >= %(since)s
+			and coalesce(i.rejected_at, k.rejected_at, k.modified) < %(until)s
+		group by k.name, i.reject_reason, i.rejected_at, k.resto_order, k.token, k.order_type, k.table_no, k.party,
+			k.station, k.customer_name, c.full_name, r.full_name
+		order by rejected_at desc limit 5000""",
+		values,
+	)
+
+
 def discounts_refunds(values):
 	return [
 		column("business_date", _("Date"), "Date", 110),
@@ -649,6 +681,7 @@ REPORTS = {
 	"repeat_customers": repeat_customers,
 	"customer_days": customer_days,
 	"cancelled": cancelled,
+	"rejected": rejected,
 	"discounts_refunds": discounts_refunds,
 	"shift_cash": shift_cash,
 	"kitchen_speed": kitchen_speed,

@@ -89,6 +89,7 @@
 							<button class="line-main" :disabled="!line.draft && (!isOpen || line.waiting || line.status === 'Cancelled')" @click="line.draft ? edit(line) : (chosen = line)">
 								<span>{{ line.item_name }}</span>
 								<small v-for="(text, index) in line.details" :key="index" class="detail">{{ text }}<em v-if="partStatus(line, index)">{{ partStatus(line, index) }}</em></small>
+								<small v-if="line.takes" class="detail">Takes about {{ line.takes }}</small>
 								<small v-if="line.reason" class="bad">{{ line.rejected ? "Kitchen: " : "" }}{{ line.reason }}</small>
 							</button>
 							<button v-if="notesOf(line).length || canNote(line)" class="line-note" :class="{ blank: !notesOf(line).length }" :disabled="!canNote(line)" :aria-label="`Note for ${line.item_name}`" @click="startNote(line)">
@@ -208,7 +209,7 @@
 </template>
 
 <script>
-import { ageing, answeredAt, attempt, boot, call, can, go, loadMenu, onChange, read, state, toast, uid, write } from "./store";
+import { ageing, answeredAt, attempt, boot, call, can, go, loadMenu, onChange, read, span, state, toast, uid, write } from "./store";
 import { finishOffline, localOrder, onSent, outline, sentName, submitOffline, withWaiting } from "./offline";
 import { printTickets } from "./print";
 import { combosWith, missing } from "./rules";
@@ -467,7 +468,9 @@ export default {
 			return this.cart.filter((row) => row.item === item).reduce((sum, row) => sum + row.qty, 0);
 		},
 		cartLine(row) {
-			return { ...row, draft: true, amount: row.qty * row.rate };
+			const time = this.state.menu?.dishes.find((dish) => dish.item === row.item)?.cook_time;
+			// Guests should know before the order goes to the kitchen.
+			return { ...row, draft: true, amount: row.qty * row.rate, takes: time >= boot.late_minutes * 60 ? span(time) : "" };
 		},
 		keep() {
 			write(this.cartKey, this.cart.length ? this.cart : null);

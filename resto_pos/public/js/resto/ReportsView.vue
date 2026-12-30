@@ -79,7 +79,7 @@ const GROUPS = {
 	Menu: { dish_sales: "Dish sales", item_group_sales: "Item group sales", addon_sales: "Add-on sales" },
 	"Staff and tables": { staff_sales: "Captain sales", staff_dish_sales: "Dishes by captain", table_sales: "Table sales", kitchen_speed: "Kitchen speed" },
 	Guests: { customers: "Guest list", repeat_customers: "Repeat guests", customer_days: "Guests by day" },
-	Control: { shift_cash: "Shift cash", cancelled: "Cancelled and rejected dishes", discounts_refunds: "Discounts and refunds" },
+	Control: { shift_cash: "Shift cash", cancelled: "Cancelled and rejected dishes", rejected: "Rejected by the kitchen", discounts_refunds: "Discounts and refunds" },
 	"Cost and profit": { daily_profit: "Daily profit", ingredient_consumption: "Ingredient consumption" },
 };
 const NAMES = Object.assign({ overview: "Overview" }, ...Object.values(GROUPS));

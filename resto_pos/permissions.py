@@ -34,7 +34,7 @@ CAPABILITIES = {
 	"discount": (CASHIER, SUPERVISOR, MANAGER),
 	"discount_over_limit": (SUPERVISOR, MANAGER),
 	"refund": (SUPERVISOR, MANAGER),
-	"run_shift": (CASHIER, SUPERVISOR, MANAGER),
+	"run_shift": (SUPERVISOR, MANAGER),
 	"approve_shift": (SUPERVISOR, MANAGER),
 	# back office
 	"view_stock": (CAPTAIN, CASHIER, SUPERVISOR, MANAGER),
@@ -83,7 +83,7 @@ GROUPS = (
 			("discount", "Give a discount up to the limit"),
 			("discount_over_limit", "Give any discount"),
 			("refund", "Refund bills"),
-			("run_shift", "Open and close their own shift"),
+			("run_shift", "Open and close the shift"),
 			("approve_shift", "See and approve every shift"),
 		),
 	),

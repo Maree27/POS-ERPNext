@@ -263,6 +263,14 @@ export function startOffline() {
 	else window.addEventListener("load", later);
 }
 
+/** Sign out. The next person gets the PIN screen on a device that is set up for it, or else the login page. */
+export async function signOut() {
+	if (!state.online) return toast("Sign out when you are back online.", "bad");
+	forgetDevice();
+	await fetch("/api/method/logout", { method: "POST", headers: { "X-Frappe-CSRF-Token": window.csrf_token } }).catch(() => {});
+	location.href = "/resto";
+}
+
 export function forgetDevice() {
 	forgetAnswers();
 	navigator.serviceWorker?.controller?.postMessage({ type: "forget" });

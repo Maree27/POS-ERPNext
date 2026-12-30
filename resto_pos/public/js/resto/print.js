@@ -1,4 +1,4 @@
-import { boot, money, qty } from "./store";
+import { boot, money, qty, span } from "./store";
 
 const escape = (text) =>
 	String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -42,7 +42,7 @@ export function printTickets(tickets) {
 			.map(
 				(ticket) => `<section class="page">
 			<div class="c"><b>${escape(ticket.station)}${ticket.kot_type === "Cancel" ? " · CANCEL" : ""}</b>
-			<h2>${escape(place(ticket))}</h2>${ticket.moved_from ? `<b>MOVED FROM TABLE ${escape(ticket.moved_from)}</b><br>` : ""}#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}
+			<h2>${escape(place(ticket))}</h2>${ticket.cook_time ? `<b>Cooking time ${span(ticket.cook_time)}</b><br>` : ""}${ticket.moved_from ? `<b>MOVED FROM TABLE ${escape(ticket.moved_from)}</b><br>` : ""}#${escape(ticket.token)} · ${escape(String(ticket.sent_at).slice(11, 16))}
 			${ticket.customer_name ? `<br><b>${escape(ticket.customer_name)}</b>` : ""}${ticket.promised_at ? `<br><b>Ready by ${escape(ticket.promised_at)}</b>` : ""}</div><hr>
 			<table class="big">${ticket.items
 				.map(
@@ -90,10 +90,11 @@ export function printShift(shift) {
 			: row(`${mode} expected`, money(amount))
 	);
 	printHtml(`<div class="c"><h1>${escape(boot.restaurant_name)}</h1><b>Shift report</b><br>${escape(shift.name)}</div><hr>
-		<table>${row("Cashier", shift.cashier)}${row("Opened", shift.opened_at)}${row("Closed", shift.closed_at || "Still open")}${row("Printed", shift.printed_at)}</table><hr>
+		<table>${row("Opened by", shift.cashier)}${row("Opened", shift.opened_at)}${row("Closed", shift.closed_at || "Still open")}${row("Printed", shift.printed_at)}</table><hr>
 		<table>${shift.types.map((type) => row(`${type.order_type} (${type.bills})`, money(type.taken))).join("")}
 		<tr class="t"><td>Taken</td><td>${money(shift.taken)}</td></tr>${row("Discounts given", money(shift.discount))}${row("Tax", money(shift.tax))}
 		${row(`Refunds (${shift.refunds.count})`, money(-shift.refunds.amount))}</table><hr>
+		${shift.people.length ? `<table>${shift.people.map((person) => row(`${person.name}, ${person.mode}`, money(person.amount))).join("")}</table><hr>` : ""}
 		<table>${row("Opening cash", money(shift.opening_float))}${shift.movements.map((move) => row(`Cash ${move.direction.toLowerCase()}: ${move.reason}`, money(move.direction === "In" ? move.amount : -move.amount))).join("")}</table><hr>
 		<table>${modes.join("")}</table><hr>
 		<table>${shift.bills.map((bill) => row(`#${bill.token}${bill.table_no ? ` table ${bill.table_no}` : ""}${bill.status === "Refunded" ? " (refunded)" : ""}`, money(bill.taken))).join("")}</table>

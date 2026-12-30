@@ -6,6 +6,7 @@ no place for: add-ons, combos, an online price, another name or station, or "sol
 """
 
 import frappe
+from frappe import _
 from frappe.utils import cint, flt, nowdate
 
 from resto_pos.permissions import pos_profile
@@ -23,6 +24,8 @@ PRICE_ORDER = "coalesce(p.valid_from, '1900-01-01'), p.modified"
 
 # Dishes without a place of their own come after those that have one.
 LAST = 9999
+
+MAX_COOK_MINUTES = 48 * 60
 
 
 def item_groups():
@@ -60,7 +63,7 @@ def rows(items=None):
 		return []
 	found = frappe.db.sql(
 		f"""select i.name as item, coalesce(nullif(m.menu_name, ''), i.item_name) as name, i.item_group as `group`,
-			i.disabled, m.name is not null as listed, m.station, m.online_price, m.description,
+			i.disabled, m.name is not null as listed, m.station, coalesce(m.cook_time, 0) as cook_time, m.online_price, m.description,
 			coalesce(nullif(m.price, 0), i.standard_rate, 0) as price,
 			coalesce(m.available, 1) as available, coalesce(m.is_combo, 0) as is_combo,
 			coalesce(nullif(m.image, ''), i.image) as image
@@ -74,6 +77,7 @@ def rows(items=None):
 	)
 	prices = list_prices([row["item"] for row in found])
 	for row in found:
+		row.cook_time = cint(row.cook_time)
 		row.price = prices.get(row["item"], flt(row.price))
 		# Without a price it would be sold for nothing. Someone who lists it by hand may want that.
 		row.on_menu = bool(row.pop("listed") or row.price > 0)
@@ -105,8 +109,8 @@ def fill_stations(dishes):
 		dish.station = cooks.get(group) or usual
 
 
-def set_available(item, available):
-	"""Mark a dish as sold out or back in stock, also one that has no Resto Menu Item yet."""
+def ensure_extras(item):
+	"""A Resto Menu Item for a dish that has none yet."""
 	if not frappe.db.exists("Resto Menu Item", item):
 		doc = frappe.get_doc({"doctype": "Resto Menu Item", "item": item, "sort_order": LAST})
 		try:
@@ -114,7 +118,29 @@ def set_available(item, available):
 		except frappe.UniqueValidationError:
 			# Another device did the same at this moment.
 			pass
+
+
+def set_available(item, available):
+	"""Mark a dish as sold out or back in stock."""
+	ensure_extras(item)
 	frappe.db.set_value("Resto Menu Item", item, "available", cint(available))
+
+
+def set_cook_time(item, minutes):
+	"""How long a dish needs. 0 goes back to the usual kitchen times."""
+	if not 0 <= minutes <= MAX_COOK_MINUTES:
+		frappe.throw(_("The cooking time can be up to 48 hours."))
+	if minutes or frappe.db.exists("Resto Menu Item", item):
+		ensure_extras(item)
+		frappe.db.set_value("Resto Menu Item", item, "cook_time", minutes * 60)
+
+
+def cook_times(items):
+	"""{item: seconds} for the dishes that have a time of their own."""
+	found = frappe.get_all(
+		"Resto Menu Item", {"name": ["in", list(items) or [""]], "cook_time": [">", 0]}, ["name", "cook_time"]
+	)
+	return {row.name: cint(row.cook_time) for row in found}
 
 
 def tabs(used):

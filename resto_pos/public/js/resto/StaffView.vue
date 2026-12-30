@@ -12,7 +12,7 @@
 		<div v-else class="menu-list boxed">
 			<button v-for="row in staff" :key="row.name" @click="edit(row)">
 				<span class="grow"><b>{{ row.full_name }}</b><small>{{ row.name }}{{ row.enabled ? "" : ", account is switched off" }}</small></span>
-				<span class="pills"><span v-for="role in row.roles" :key="role" class="pill Open">{{ short(role) }}</span><span v-if="row.locked" class="pill">System Manager</span><span v-if="row.left_out" class="pill Unpaid">Not on POS Profile</span><span v-if="!row.roles.length && !row.locked" class="muted">No restaurant role</span></span>
+				<span class="pills"><span v-for="role in row.roles" :key="role" class="pill Open">{{ short(role) }}</span><span v-if="row.has_pin" class="pill">PIN</span><span v-if="row.locked" class="pill">System Manager</span><span v-if="row.left_out" class="pill Unpaid">Not on POS Profile</span><span v-if="!row.roles.length && !row.locked" class="muted">No restaurant role</span></span>
 			</button>
 		</div>
 
@@ -21,6 +21,11 @@
 			<template v-else>
 				<p v-if="picked.left_out" class="call-out">The POS Profile lists who may use the POS, and this person is not on it. Saving a role adds them.</p>
 				<RolePicker v-model="roles" />
+			</template>
+			<template v-if="!picked.locked && picked.roles.length && picked.enabled">
+				<h3>PIN for the POS</h3>
+				<p class="hint">{{ picked.has_pin ? "This person has a PIN. Enter a new one to change it, also after too many wrong tries." : "4 digits, to sign in on devices that are set up for it in Settings." }}</p>
+				<form class="inline-form" @submit.prevent="savePin"><label>{{ picked.has_pin ? "New PIN" : "PIN" }}<input v-model="code" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" /></label><button class="btn" :disabled="busy || !/^[0-9]{4}$/.test(code)">Save PIN</button><button v-if="picked.has_pin" type="button" class="btn danger" :disabled="busy" @click="run('pin.remove_pin', { user: picked.name }, 'PIN removed')">Remove</button></form>
 			</template>
 			<template v-if="!picked.locked" #actions><button class="btn primary wide" :disabled="busy" @click="save">Save roles</button></template>
 		</Sheet>
@@ -42,7 +47,7 @@ import RolePicker from "./RolePicker.vue";
 
 export default {
 	components: { RolePicker },
-	data: () => ({ staff: null, search: "", picked: null, roles: [], adding: null, busy: false }),
+	data: () => ({ staff: null, search: "", picked: null, roles: [], code: "", adding: null, busy: false }),
 	created() {
 		this.load();
 	},
@@ -64,20 +69,24 @@ export default {
 		edit(row) {
 			this.picked = row;
 			this.roles = [...row.roles];
+			this.code = "";
 		},
 		async run(method, args, success) {
 			this.busy = true;
-			const result = await attempt("staff." + method, args, success);
+			const result = await attempt(method, args, success);
 			this.busy = false;
 			if (result === undefined) return;
 			this.picked = this.adding = null;
 			this.load();
 		},
 		save() {
-			this.run("set_roles", { user: this.picked.name, roles: this.roles }, "Roles saved. They count from the next time this person opens the POS.");
+			this.run("staff.set_roles", { user: this.picked.name, roles: this.roles }, "Roles saved. They count from the next time this person opens the POS.");
+		},
+		savePin() {
+			this.run("pin.set_pin", { user: this.picked.name, code: this.code }, `${this.picked.full_name} can sign in with this PIN`);
 		},
 		add() {
-			this.run("add_staff", this.adding, `${this.adding.full_name} can sign in now`);
+			this.run("staff.add_staff", this.adding, `${this.adding.full_name} can sign in now`);
 		},
 	},
 };

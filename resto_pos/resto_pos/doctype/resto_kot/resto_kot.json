@@ -20,6 +20,7 @@
   "offline",
   "times_section",
   "sent_at",
+  "cook_time",
   "started_at",
   "column_break_2",
   "ready_at",
@@ -133,6 +134,11 @@
    "search_index": 1
   },
   {
+   "fieldname": "cook_time",
+   "fieldtype": "Duration",
+   "label": "Cooking Time"
+  },
+  {
    "fieldname": "started_at",
    "fieldtype": "Datetime",
    "label": "Started At"
@@ -191,7 +197,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-23 20:30:00.000000",
+ "modified": "2026-12-30 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto KOT",

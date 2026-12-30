@@ -5,10 +5,10 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
 
 from resto_pos import choices, stock
-from resto_pos.menu import item_groups
+from resto_pos.menu import cook_times, item_groups
 from resto_pos.menu import rows as menu_rows
 from resto_pos.recipes import stock_line
-from resto_pos.utils import business_date, lock, money, next_name, notify, settings
+from resto_pos.utils import business_date, lock, money, next_name, notify, seconds_since, settings
 
 OPEN = ("Open", "In Kitchen", "Ready", "Served")
 ORDER_TYPES = ("Dine In", "Take Away", "Online")
@@ -265,21 +265,85 @@ def send(order, offline=None):
 	if not held:
 		return [], []
 	usage = [] if offline else stock.check([stock_line(row) for row in held])
-	stations = {}
-	for row in held:
-		stations.setdefault(row.station, []).append(row)
 	tickets = []
-	for station, rows in stations.items():
-		ticket = make_ticket(order, station, rows, offline=offline)
+	for station, cook_time, rows in by_cook_time(held):
+		ticket = make_ticket(order, station, rows, offline=offline, cook_time=cook_time)
 		for row in rows:
 			row.kot, row.kitchen_status = ticket.name, "Sent"
 		tickets.append(ticket)
 	if settings().deduct_on == "Send to Kitchen":
-		stock.record(order.name, [stock_line(row) for row in held])
+		take_ingredients(order, held)
 	return usage, tickets
 
 
-def make_ticket(order, station, rows, kot_type="New", offline=None):
+def take_ingredients(order, rows):
+	"""Take the ingredients of dishes from stock, once for each dish."""
+	rows = [row for row in rows if not row.is_combo and not row.stock_used]
+	if rows:
+		stock.record(order.name, [stock_line(row) for row in rows])
+	for row in rows:
+		row.stock_used = 1
+
+
+def return_ingredients(order, rows):
+	"""Put the ingredients of dishes back that nobody cooked."""
+	rows = [row for row in rows if row.stock_used]
+	if rows:
+		stock.record(order.name, [stock_line(row) for row in rows], direction=-1)
+	for row in rows:
+		row.stock_used = 0
+
+
+def by_cook_time(rows):
+	"""[(station, cooking time, rows)], one for each kitchen ticket.
+
+	A dish that takes longer than the kitchen's red limit gets a ticket of its own, so the quick
+	dishes are not held back by it. The others share one, timed by the slowest of them.
+	"""
+	times = cook_times({row.item for row in rows})
+	groups, limits = {}, {}
+	for row in rows:
+		if row.station not in limits:
+			limits[row.station] = timer_limits(row.station)
+		own = times.get(row.item, 0)
+		slow = own if own > limits[row.station][1] else 0
+		groups.setdefault((row.station, slow), []).append(row)
+	result = []
+	for (station, slow), dishes in groups.items():
+		usual = limits[station][0]
+		longest = max(times.get(row.item) or usual for row in dishes)
+		result.append((station, slow or (0 if longest == usual else longest), dishes))
+	return result
+
+
+def timer_limits(station, cook_time=0):
+	"""(yellow, red) in seconds. A cooking time turns yellow when it is over, and red a quarter later."""
+	if cint(cook_time):
+		return cint(cook_time), cint(cook_time) + max(300, cint(cook_time) // 4)
+	own = frappe.get_cached_value("Resto Kitchen Station", station, ["warn_minutes", "late_minutes"], as_dict=True) or {}
+	conf = settings()
+	warn = cint(own.get("warn_minutes")) or cint(conf.warn_minutes) or 10
+	late = cint(own.get("late_minutes")) or cint(conf.late_minutes) or 20
+	return warn * 60, late * 60
+
+
+def cooking_now(names):
+	"""{order: {seconds, warn, late}} of the ticket that is nearest to being late, for the timers outside the kitchen."""
+	now, result = now_datetime(), {}
+	for row in frappe.get_all(
+		"Resto KOT",
+		{"resto_order": ["in", list(names) or [""]], "kot_type": "New", "status": "Preparing", "started_at": ["is", "set"]},
+		["resto_order", "station", "started_at", "cook_time"],
+	):
+		seconds = seconds_since(row.started_at, now)
+		warn, late = timer_limits(row.station, row.cook_time)
+		known = result.get(row.resto_order)
+		if not known or seconds / late > known["seconds"] / known["late"]:
+			result[row.resto_order] = {"seconds": seconds, "warn": warn, "late": late}
+	return result
+
+
+def make_ticket(order, station, rows, kot_type="New", offline=None, cook_time=0):
 	combos = {row.combo_key: row.item_name for row in order.items if row.is_combo}
 	ticket = frappe.new_doc("Resto KOT")
 	ticket.update(
@@ -290,6 +354,7 @@ def make_ticket(order, station, rows, kot_type="New", offline=None):
 			**ticket_labels(order),
 			"sent_at": offline.at if offline else now_datetime(),
 			"offline": 1 if offline else 0,
+			"cook_time": cook_time,
 		}
 	)
 	for row in rows:
@@ -447,6 +512,7 @@ def split_row(order, row, qty, combo_key=None):
 			"station",
 			"kitchen_status",
 			"kot",
+			"stock_used",
 			"added_by",
 		)
 	}
@@ -481,9 +547,9 @@ def cancel_rows(order, picks, reason, keep_served=False, include_paid=False, rej
 		for line in choices.cooked_rows(order, part):
 			if line.kitchen_status in ("Served", "Cancelled"):
 				continue
-			if line.kitchen_status == "Sent":
-				# The cook has not started, so the ingredients are still there.
-				put_back.append(stock_line(line))
+			if line.kitchen_status == "Sent" or rejected_kot:
+				# Nobody cooked it, so the ingredients are still there.
+				put_back.append(line)
 			line.cancel_reason = reason
 			line.rejected = int(bool(rejected_kot))
 			sent.setdefault(line.station, []).append(line)
@@ -494,8 +560,7 @@ def cancel_rows(order, picks, reason, keep_served=False, include_paid=False, rej
 			make_ticket(order, station, others, kot_type="Cancel")
 		for part in parts:
 			part.kitchen_status = "Cancelled"
-	if put_back and settings().deduct_on == "Send to Kitchen":
-		stock.record(order.name, put_back, direction=-1)
+	return_ingredients(order, put_back)
 
 
 def same_dish(line, row, combos):
@@ -510,8 +575,11 @@ def same_dish(line, row, combos):
 
 def mark_ticket_items(order, parts, reject_reason=None):
 	"""Show the cancelled quantity on the original ticket too."""
+	values = {"cancelled": 1}
+	if reject_reason:
+		values.update({"reject_reason": reject_reason, "rejected_by": frappe.session.user, "rejected_at": now_datetime()})
 	for part in parts:
-		change_ticket(order, part, {"cancelled": 1, "reject_reason": reject_reason})
+		change_ticket(order, part, values)
 
 
 def change_ticket(order, part, values):
@@ -626,7 +694,7 @@ def move_tickets(source, target, moved):
 		moved_from = ticket.table_no if ticket.table_no != target.table_no else ticket.moved_from
 		if stays:
 			part = frappe.new_doc("Resto KOT")
-			same = ("kot_type", "station", "status", "sent_at", "started_at", "ready_at", "offline")
+			same = ("kot_type", "station", "status", "sent_at", "started_at", "ready_at", "offline", "cook_time")
 			part.update({field: ticket.get(field) for field in same})
 			for line in taken:
 				part.append("items", ticket_line(line))

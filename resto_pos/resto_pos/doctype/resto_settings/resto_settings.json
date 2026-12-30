@@ -118,11 +118,11 @@
    "label": "Recipe Stock"
   },
   {
-   "default": "Send to Kitchen",
+   "default": "Kitchen Accepts",
    "fieldname": "deduct_on",
    "fieldtype": "Select",
    "label": "Deduct Ingredients On",
-   "options": "Send to Kitchen\nPayment"
+   "options": "Kitchen Accepts\nSend to Kitchen\nPayment"
   },
   {
    "default": "Warn",
@@ -201,7 +201,7 @@
    "default": "1",
    "fieldname": "require_shift",
    "fieldtype": "Check",
-   "label": "Require an Open Shift to Take Payment"
+   "label": "Require an Open Shift to Take Orders and Payments"
   },
   {
    "fieldname": "require_guest_details",
@@ -285,7 +285,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-23 19:30:00.000000",
+ "modified": "2026-12-30 07:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Settings",

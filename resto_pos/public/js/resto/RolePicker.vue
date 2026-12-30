@@ -12,7 +12,7 @@
 <script>
 const ROLES = {
 	"Resto Captain": "Tables, orders and reservations",
-	"Resto Cashier": "Payments and their own shift",
+	"Resto Cashier": "Payments and take away orders",
 	"Resto Cash Supervisor": "Refunds, discounts, shift approval, reports",
 	"Resto Manager": "Everything in the restaurant",
 	"Resto Kitchen": "Kitchen screen only",

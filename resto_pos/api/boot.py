@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import add_to_date, cint, flt
 
-from resto_pos import billing, choices, menu, stock
+from resto_pos import billing, choices, menu, orders, pin, stock
 from resto_pos.permissions import MANAGER, can, capabilities
 from resto_pos.utils import api, menu_revision, notify, now_datetime, revision, settings
 
@@ -28,7 +28,7 @@ def boot_data():
 		"reservation_minutes": cint(conf.reservation_minutes) or 90,
 		"max_cashier_discount": flt(conf.max_cashier_discount),
 		"require_shift": cint(conf.require_shift),
-		"shift_open": bool(frappe.db.exists("Resto Shift", {"cashier": user.name, "status": "Open"})),
+		"shift_open": bool(billing.open_shift_name()),
 		"require_guest_details": cint(conf.require_guest_details),
 		"delivery_charge": flt(conf.delivery_charge),
 		"day_ends_at": cint(conf.day_ends_at),
@@ -43,6 +43,7 @@ def boot_data():
 		"receipt_footer": conf.receipt_footer,
 		"quick_notes": [note.strip() for note in (conf.quick_notes or "").splitlines() if note.strip()],
 		"floors": frappe.get_all("Resto Floor", pluck="name", order_by="sort_order asc, name asc"),
+		"pin_device": bool(pin.known_device()),
 		"stations": frappe.get_all(
 			"Resto Kitchen Station", fields=["name", "warn_minutes", "late_minutes"], order_by="name asc"
 		),
@@ -153,6 +154,12 @@ def set_available(item, available):
 	notify("menu")
 
 
+@api("edit_settings", write=True)
+def set_cook_time(item, minutes):
+	menu.set_cook_time(item, cint(minutes))
+	notify("menu")
+
+
 @frappe.whitelist(methods=["GET", "POST"])
 def pulse():
 	"""A tiny check used when live updates are not reachable."""
@@ -162,9 +169,21 @@ def pulse():
 		"user": frappe.session.user,
 		"revision": revision(),
 		"menu": menu_revision(),
+		"shift": bool(billing.open_shift_name()),
 		"now": str(now_datetime()),
 		"ready": ready_tickets() if can("ready_alert") else [],
+		"rejected": rejected_orders() if can("take_order") else [],
 	}
+
+
+def rejected_orders():
+	"""What the kitchen turned down on open orders, until someone confirms that the guest knows."""
+	return frappe.db.sql(
+		"""select name as `order`, token, table_no, party, order_type, alert from `tabResto Order`
+		where status in %s and coalesce(alert, '') != '' order by modified""",
+		[orders.OPEN],
+		as_dict=True,
+	)
 
 
 def ready_tickets():

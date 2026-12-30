@@ -1,0 +1,23 @@
+{
+ "app": "resto_pos",
+ "creation": "2026-12-30 06:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Dock",
+ "idx": 0,
+ "items": [
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "chart-column",
+   "link_to": "Resto POS",
+   "link_type": "Sidebar",
+   "title": "Resto POS"
+  }
+ ],
+ "modified": "2026-12-30 07:40:00.000000",
+ "modified_by": "Administrator",
+ "name": "resto_pos",
+ "owner": "Administrator",
+ "standard": 1,
+ "user": ""
+}

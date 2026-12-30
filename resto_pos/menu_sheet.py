@@ -4,14 +4,14 @@ import io
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt
+from frappe.utils import cint, cstr, flt
 
 from resto_pos import choices, menu
 from resto_pos.menu_file import COLUMNS
 
 INK, GOLD, PALE, LINE = "1F3B36", "B08D57", "F4EFE6", "D9D2C5"
 READY_ROWS = 1000
-TEXT = {"code", "name", "group", "station", "addons", "description", "image", "item", "combo", "slot", "dish"}
+TEXT = {"code", "name", "group", "station", "cook_time", "addons", "description", "image", "item", "combo", "slot", "dish"}
 
 
 def build(rows):
@@ -170,6 +170,7 @@ def current():
 				"price": dish.price,
 				"online_price": dish.online_price or None,
 				"station": own.get(dish["item"]),
+				"cook_time": cook_text(dish.cook_time),
 				"addons": ", ".join(linked.get(dish["item"], [])),
 				"description": dish.description,
 				"image": dish.image if cstr(dish.image).startswith(("http", "/files/")) else None,
@@ -189,6 +190,11 @@ def current():
 				}
 			)
 	return rows
+
+
+def cook_text(seconds):
+	hours, minutes = divmod(cint(seconds) // 60, 60)
+	return " ".join(filter(None, (f"{hours}h" if hours else "", f"{minutes}m" if minutes else ""))) or None
 
 
 def file_name(what):

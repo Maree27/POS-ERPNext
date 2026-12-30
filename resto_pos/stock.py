@@ -1,6 +1,6 @@
 """Ingredient deduction.
 
-Sending an order only writes rows to Resto Ingredient Usage, which is quick and never waits on
+The moment is a setting: when the kitchen accepts, when the order is sent, or on payment. It only writes rows to Resto Ingredient Usage, which is quick and never waits on
 stock tables. A background job adds the open rows up and posts them to ERPNext as one Stock Entry,
 so a rush of orders becomes a few stock documents. Until a row is posted it still counts against
 the quantity on hand.
@@ -11,6 +11,7 @@ from frappe import _
 from frappe.utils import flt
 from frappe.utils.synchronization import filelock
 
+from resto_pos.choices import unpack
 from resto_pos.recipes import ingredients_for, needs, recipes
 from resto_pos.utils import as_system, business_date, notify, profile, read_committed, settings
 
@@ -47,12 +48,35 @@ def on_hand(items=None):
 	return result
 
 
+def promised():
+	"""{ingredient: quantity} for dishes that were sent and that no kitchen accepted yet."""
+	if settings().deduct_on != "Kitchen Accepts":
+		return {}
+	rows = frappe.db.sql(
+		"""select i.item, i.addons, sum(i.qty) as qty from `tabResto Order Item` i
+		join `tabResto Order` o on o.name = i.parent
+		where o.status = 'In Kitchen' and i.kitchen_status = 'Sent' and i.stock_used = 0 and i.is_combo = 0
+		group by i.item, i.addons""",
+		as_dict=True,
+	)
+	return ingredients_for([{"item": row.item, "qty": row.qty, "addons": unpack(row.addons)} for row in rows])
+
+
+def free(items=None):
+	"""What new orders can still use: the quantity on hand without what waiting tickets need."""
+	result = on_hand(items)
+	for item, qty in promised().items():
+		if items is None or item in items:
+			result[item] = result.get(item, 0) - qty
+	return result
+
+
 def check(lines):
 	"""Before and after quantities for a send. Stops the send when the policy is Block."""
 	needed = ingredients_for(lines)
 	if not needed:
 		return []
-	available = on_hand(list(needed))
+	available = free(list(needed))
 	info = {
 		row.name: row
 		for row in frappe.get_all(
@@ -278,7 +302,7 @@ def make_entry(purpose, store, items, remarks=None):
 def portions_left(book=None):
 	"""{dish: how many more can be cooked}. Dishes without ingredients are left out."""
 	book = book or recipes()
-	stock = on_hand()
+	stock = free()
 	result = {}
 	for dish, recipe in book.items():
 		if recipe:

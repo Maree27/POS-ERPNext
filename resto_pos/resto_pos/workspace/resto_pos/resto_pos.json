@@ -1,0 +1,510 @@
+{
+ "app": "resto_pos",
+ "charts": [],
+ "content": "[{\"id\": \"resto00001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Open the POS\", \"col\": 3}}, {\"id\": \"resto00002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reports in the POS\", \"col\": 3}}, {\"id\": \"resto00003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Day Closing\", \"col\": 3}}, {\"id\": \"resto00004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Daily Sales\", \"col\": 3}}, {\"id\": \"resto00005\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"resto00006\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Reports</b></span>\", \"col\": 12}}, {\"id\": \"resto00007\", \"type\": \"card\", \"data\": {\"card_name\": \"Day and Sales\", \"col\": 3}}, {\"id\": \"resto00008\", \"type\": \"card\", \"data\": {\"card_name\": \"Money\", \"col\": 3}}, {\"id\": \"resto00009\", \"type\": \"card\", \"data\": {\"card_name\": \"Menu and Kitchen\", \"col\": 3}}, {\"id\": \"resto00010\", \"type\": \"card\", \"data\": {\"card_name\": \"Staff and Guests\", \"col\": 3}}, {\"id\": \"resto00011\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Records and Setup</b></span>\", \"col\": 12}}, {\"id\": \"resto00012\", \"type\": \"card\", \"data\": {\"card_name\": \"Records\", \"col\": 3}}, {\"id\": \"resto00013\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 3}}]",
+ "creation": "2026-12-30 06:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "retail",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Resto POS",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Day and Sales",
+   "link_count": 6,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Day Closing",
+   "link_count": 0,
+   "link_to": "Resto Day Close",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Daily Sales",
+   "link_count": 0,
+   "link_to": "Resto Daily Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Monthly Sales",
+   "link_count": 0,
+   "link_to": "Resto Monthly Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Sales by Hour",
+   "link_count": 0,
+   "link_to": "Resto Hourly Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Dine In, Take Away and Online",
+   "link_count": 0,
+   "link_to": "Resto Service Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Average Bill",
+   "link_count": 0,
+   "link_to": "Resto Average Bill",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Money",
+   "link_count": 5,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "All Bills",
+   "link_count": 0,
+   "link_to": "Resto Bill Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Payment Modes",
+   "link_count": 0,
+   "link_to": "Resto Payment Modes",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Discounts and Refunds",
+   "link_count": 0,
+   "link_to": "Resto Discounts and Refunds",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Shift Cash",
+   "link_count": 0,
+   "link_to": "Resto Shift Cash",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Daily Profit",
+   "link_count": 0,
+   "link_to": "Resto Daily Profit",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Menu and Kitchen",
+   "link_count": 7,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Dish Sales",
+   "link_count": 0,
+   "link_to": "Resto Dish Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Item Group Sales",
+   "link_count": 0,
+   "link_to": "Resto Item Group Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Add-on Sales",
+   "link_count": 0,
+   "link_to": "Resto Add-on Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Cancelled Dishes",
+   "link_count": 0,
+   "link_to": "Resto Cancelled Dishes",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Rejected Orders",
+   "link_count": 0,
+   "link_to": "Resto Rejected Orders",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Kitchen Speed",
+   "link_count": 0,
+   "link_to": "Resto Kitchen Speed",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Ingredient Consumption",
+   "link_count": 0,
+   "link_to": "Resto Ingredient Consumption",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Staff and Guests",
+   "link_count": 6,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Captain Sales",
+   "link_count": 0,
+   "link_to": "Resto Staff Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Dishes by Captain",
+   "link_count": 0,
+   "link_to": "Resto Staff Dish Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Table Sales",
+   "link_count": 0,
+   "link_to": "Resto Table Sales",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Guests",
+   "link_count": 0,
+   "link_to": "Resto Guests",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Repeat Guests",
+   "link_count": 0,
+   "link_to": "Resto Repeat Guests",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Guests by Day",
+   "link_count": 0,
+   "link_to": "Resto Guests by Day",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Records",
+   "link_count": 5,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Orders",
+   "link_count": 0,
+   "link_to": "Resto Order",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Bills",
+   "link_count": 0,
+   "link_to": "Resto Bill",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Shifts",
+   "link_count": 0,
+   "link_to": "Resto Shift",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Reservations",
+   "link_count": 0,
+   "link_to": "Resto Reservation",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Expenses",
+   "link_count": 0,
+   "link_to": "Resto Expense",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Setup",
+   "link_count": 6,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Resto Settings",
+   "link_count": 0,
+   "link_to": "Resto Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Profile",
+   "link_count": 0,
+   "link_to": "POS Profile",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Tables",
+   "link_count": 0,
+   "link_to": "Resto Table",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Floors",
+   "link_count": 0,
+   "link_to": "Resto Floor",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Menu Items",
+   "link_count": 0,
+   "link_to": "Resto Menu Item",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Kitchen Stations",
+   "link_count": 0,
+   "link_to": "Resto Kitchen Station",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-30 07:40:00.000000",
+ "modified_by": "Administrator",
+ "module": "Resto POS",
+ "name": "Resto POS",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Resto Manager"
+  },
+  {
+   "role": "Resto Cash Supervisor"
+  }
+ ],
+ "sequence_id": 1.0,
+ "shortcuts": [
+  {
+   "label": "Open the POS",
+   "doc_view": "",
+   "color": "Grey",
+   "type": "URL",
+   "url": "/resto"
+  },
+  {
+   "label": "Reports in the POS",
+   "doc_view": "",
+   "color": "Grey",
+   "type": "URL",
+   "url": "/resto/reports"
+  },
+  {
+   "label": "Day Closing",
+   "doc_view": "",
+   "color": "Grey",
+   "type": "Report",
+   "link_to": "Resto Day Close"
+  },
+  {
+   "label": "Daily Sales",
+   "doc_view": "",
+   "color": "Grey",
+   "type": "Report",
+   "link_to": "Resto Daily Sales"
+  }
+ ],
+ "standard": 1,
+ "title": "Resto POS",
+ "type": "Workspace"
+}

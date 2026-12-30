@@ -2,9 +2,9 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, cstr, flt
 
-from resto_pos import billing, choices, kitchen, orders
+from resto_pos import billing, choices, kitchen, orders, reporting, shifts
 from resto_pos.permissions import can, left_out, matrix, require
-from resto_pos.utils import api, day_bounds, now_datetime, parse, seconds_since
+from resto_pos.utils import api, business_date, day_bounds, now_datetime, parse, seconds_since
 
 PAGE = 60
 
@@ -91,6 +91,7 @@ def ticket_view(ticket):
 		"party": ticket.party,
 		"moved_from": ticket.moved_from,
 		"status": ticket.status,
+		"cook_time": cint(ticket.cook_time),
 		"customer_name": ticket.customer_name,
 		"promised_at": str(ticket.promised_at)[11:16] if ticket.promised_at else None,
 		"sent_at": str(ticket.sent_at),
@@ -116,6 +117,7 @@ def get_order(name):
 @api("take_order", write=True)
 def submit(details=None, order=None, lines=None, send=1, reservation=None):
 	"""Create an order or add dishes to one, then send it to the kitchen unless it is only held."""
+	shifts.require_open()
 	return place(parse(details, {}), parse(lines, []), order, cint(send), reservation)
 
 
@@ -199,8 +201,6 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
 			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
 			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.delivery_charge,
-			(select min(k.started_at) from `tabResto KOT` k where k.resto_order = o.name
-				and k.kot_type = 'New' and k.status = 'Preparing') as waiting_since,
 			(select sum(i.qty) from `tabResto Order Item` i
 				where i.parent = o.name and i.kitchen_status != 'Cancelled' and i.is_part = 0) as dishes
 		from `tabResto Order` o where {where}
@@ -209,12 +209,13 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 		values,
 		as_dict=True,
 	)
+	cooking = orders.cooking_now([row.name for row in rows if row.status == "In Kitchen"])
 	for row in billing.show_payable(rows):
 		row.promised_in = int((row.promised_at - now).total_seconds()) if row.promised_at else None
 		row.promised_at = str(row.promised_at)[:16] if row.promised_at else None
 		row.open_seconds = seconds_since(row.opened_at, now)
 		row.opened_at = str(row.opened_at)[:16]
-		row.waiting_seconds = seconds_since(row.pop("waiting_since"), now)
+		row.cooking = cooking.get(row.name)
 	counts = dict(
 		frappe.db.sql(
 			"select order_type, count(*) from `tabResto Order` where status in %s group by order_type", [orders.OPEN]
@@ -230,6 +231,14 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 			as_dict=True,
 		)[0]
 	return {"orders": rows[:PAGE], "more": len(rows) > PAGE, "counts": counts, "summary": summary}
+
+
+@api("view_floor")
+def list_rejected(from_date=None, to_date=None):
+	"""Orders that the kitchen rejected, with the reason. Only today without the right to see the history."""
+	if not can("view_history") or not (from_date and to_date):
+		from_date = to_date = business_date()
+	return {"rejected": reporting.run("rejected", {"from_date": from_date, "to_date": to_date})[1]}
 
 
 @api("take_order", write=True)

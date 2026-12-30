@@ -10,7 +10,7 @@
 			<section v-if="$can('edit_settings') || $can('manage_staff')" class="panel">
 				<h2>People</h2>
 				<div class="menu-list">
-					<button v-if="$can('manage_staff')" @click="go('staff')"><Icon name="people" /><span class="grow"><b>Staff</b><small>Add people and give them a role</small></span></button>
+					<button v-if="$can('manage_staff')" @click="go('staff')"><Icon name="people" /><span class="grow"><b>Staff</b><small>Add people, give them a role and a PIN</small></span></button>
 					<button v-if="$can('edit_settings')" @click="go('permissions')"><Icon name="check" /><span class="grow"><b>Permissions</b><small>What each role may do</small></span></button>
 				</div>
 			</section>
@@ -18,10 +18,12 @@
 				<h2>Restaurant</h2>
 				<div class="menu-list">
 					<button @click="go('upload')"><Icon name="orders" /><span class="grow"><b>Upload menu from Excel</b><small>Dishes, prices, add-ons and combos in one file</small></span></button>
+					<button @click="go('cooking')"><Icon name="clock" /><span class="grow"><b>Cooking times</b><small>For dishes that take longer than usual, also hours</small></span></button>
 					<button @click="go('layout')"><Icon name="floor" /><span class="grow"><b>Floor plan</b><small>Draw tables, shapes and seats</small></span></button>
 					<a v-for="row in links" :key="row.href" :href="row.href" target="_blank" rel="noopener"><Icon :name="row.icon" /><span class="grow"><b>{{ row.label }}</b><small>{{ row.hint }}</small></span></a>
 				</div>
 			</section>
+			<PinDevices v-if="$can('manage_staff') && boot.ready" />
 			<SampleData v-if="$can('edit_settings') && boot.ready" />
 			<section class="panel">
 				<h2>{{ boot.user.full_name }}</h2>
@@ -30,7 +32,7 @@
 				<p class="muted">{{ state.worker ? "This device can open the POS without a connection." : "To work without a connection, open the POS over https once and leave it open for a minute." }}</p>
 				<p v-if="outbox.rows.length" class="bad">Some orders are still waiting on this device. Stay signed in until they are sent.</p>
 				<a v-if="boot.desk" class="btn" href="/desk" @click="toDesk"><Icon name="desk" />ERPNext desk</a>
-				<button class="btn" @click="logout"><Icon name="leave" />Sign out</button>
+				<button class="btn" @click="signOut()"><Icon name="leave" />Sign out</button>
 			</section>
 		</div>
 	</div>
@@ -39,11 +41,12 @@
 <script>
 import { boot, can, go, read, setTheme, state, toast, toDesk, write } from "./store";
 import { askToNotify, canNotify, chime } from "./alerts";
-import { forgetDevice, outbox } from "./offline";
+import { outbox, signOut } from "./offline";
+import PinDevices from "./PinDevices.vue";
 import SampleData from "./SampleData.vue";
 
 export default {
-	components: { SampleData },
+	components: { PinDevices, SampleData },
 	data() {
 		return {
 			boot,
@@ -82,12 +85,7 @@ export default {
 			if (row.key === "ready-sound" && row.on) chime();
 			write(row.key, row.on);
 		},
-		async logout() {
-			if (!state.online) return toast("Sign out when you are back online.", "bad");
-			forgetDevice();
-			await fetch("/api/method/logout", { method: "POST", headers: { "X-Frappe-CSRF-Token": window.csrf_token } }).catch(() => {});
-			location.href = "/login?redirect-to=/resto";
-		},
+		signOut,
 	},
 };
 </script>

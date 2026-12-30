@@ -6,6 +6,7 @@ out of the file, and an empty cell keeps the value that ERPNext has.
 """
 
 import io
+import re
 import zipfile
 
 import frappe
@@ -29,6 +30,7 @@ COLUMNS = {
 		"price": ("Price", True, 12, "The selling price."),
 		"online_price": ("Online Price", False, 14, "Only if it differs for online orders."),
 		"station": ("Kitchen Station", False, 18, "Only if this dish is cooked somewhere other than its group."),
+		"cook_time": ("Cooking Time", False, 14, "Only for dishes with a time of their own, such as 2h, 1h 30m or 45 (minutes)."),
 		"addons": ("Add-on Groups", False, 34, "Names from the Add-ons sheet, with a comma between them."),
 		"description": ("Description", False, 46, "A short line about the dish."),
 		"image": ("Image", False, 30, "A link to a picture, starting with https:// or /files/."),
@@ -167,6 +169,20 @@ def number_of(value, sheet, row, field, problems):
 	return number
 
 
+def minutes_of(value):
+	"""45, 2h, 1h 30m, 90 min or 1:30 as minutes. None when it is something else."""
+	if isinstance(value, (int, float)):
+		return round(value)
+	text = cstr(value).lower().replace(" ", "")
+	clock = re.fullmatch(r"(\d{1,2}):(\d{2})(:00)?", text)
+	if clock:
+		return cint(clock[1]) * 60 + cint(clock[2])
+	parts = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h(?:ours?|rs?)?)?(?:(\d+)(?:m(?:in(?:ute)?s?)?)?)?", text)
+	if not text or not parts:
+		return None
+	return round(flt(parts[1]) * 60) + cint(parts[2])
+
+
 def problem(sheet, row, text):
 	return {"sheet": sheet, "row": row, "text": text}
 
@@ -248,7 +264,7 @@ class Check:
 			for row in frappe.get_all(
 				"Resto Menu Item",
 				{"name": ["in", codes or [""]]},
-				["name", "menu_name", "station", "online_price", "description", "is_combo", "image", "price"],
+				["name", "menu_name", "station", "cook_time", "online_price", "description", "is_combo", "image", "price"],
 			)
 		}
 		for item in items:
@@ -394,6 +410,13 @@ class Check:
 				elif wanted != (extra.station or None):
 					change["station"] = wanted
 					words.append(_("kitchen station"))
+			if row.get("cook_time") is not None:
+				time = 0 if row["cook_time"] == CLEAR else minutes_of(row["cook_time"])
+				if time is None or not 0 <= time <= menu.MAX_COOK_MINUTES:
+					self.wrong("Menu", number, _("Write the Cooking Time as 2h, 1h 30m or 45 for minutes, up to 48h."))
+				elif time * 60 != cint(extra.cook_time):
+					change["cook_time"] = time * 60
+					words.append(_("cooking time"))
 			if row.get("description"):
 				text = "" if row["description"] == CLEAR else cstr(row["description"])[:500]
 				if text != cstr(extra.description):
@@ -712,7 +735,7 @@ class Writer:
 			return
 		change = row["change"]
 		known = frappe.db.exists("Resto Menu Item", row["item"])
-		values = {field: change[field] for field in ("station", "online_price", "description") if field in change}
+		values = {field: change[field] for field in ("station", "cook_time", "online_price", "description") if field in change}
 		if known and "item_name" in change:
 			values["menu_name"] = change["item_name"]
 		if known and "image" in change:

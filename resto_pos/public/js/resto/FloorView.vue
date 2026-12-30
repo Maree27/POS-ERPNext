@@ -84,7 +84,7 @@
 </template>
 
 <script>
-import { ageing, answeredAt, boot, call, clock, go, heat, onChange, read, state, toast, uid, write } from "./store";
+import { answeredAt, boot, call, clock, go, mostUrgent, onChange, read, state, toast, uid, write } from "./store";
 import { localOrders, onSent } from "./offline";
 import { missing, untilThen } from "./rules";
 import GuestForm from "./GuestForm.vue";
@@ -118,13 +118,12 @@ export default {
 			const byName = Object.fromEntries(rows.map((row) => [row.name, row]));
 			return rows.map((row) => {
 				const main = byName[row.joined_to] || row;
-				const waits = main.orders.filter((order) => order.waiting_seconds !== null);
-				const wait = waits.length ? ageing(Math.max(...waits.map((order) => order.waiting_seconds)), this.loadedAt) : null;
+				const cooking = mostUrgent(main.orders, this.loadedAt);
 				return {
 					...row,
 					main,
-					wait,
-					waitTone: wait === null ? "" : heat(wait),
+					wait: cooking?.wait ?? null,
+					waitTone: cooking?.tone || "",
 					guests: row.joined_to ? 0 : main.orders.reduce((sum, order) => sum + order.guests, 0),
 					total: main.orders.reduce((sum, order) => sum + order.total, 0),
 					tone: this.tone(main),
@@ -135,7 +134,7 @@ export default {
 		},
 		/** Orders taken here that the server does not know yet. */
 		waiting() {
-			return localOrders().map((order) => ({ ...order, total: order.totals.total, waiting_seconds: null }));
+			return localOrders().map((order) => ({ ...order, total: order.totals.total, cooking: null }));
 		},
 		visible() {
 			return this.tables.filter((row) => row.floor === this.floor);
@@ -219,8 +218,8 @@ export default {
 			for (let code = 65; letters.length < count; code++) if (!letters.includes(String.fromCharCode(code))) letters.push(String.fromCharCode(code));
 			return letters.sort().map((party) => {
 				const order = table.orders.find((row) => row.party === party);
-				const wait = order && order.waiting_seconds !== null ? ageing(order.waiting_seconds, this.loadedAt) : null;
-				return { party, order: order?.name, tone: order ? this.tone({ orders: [order] }) : "free", timer: wait === null ? "" : clock(wait), heat: wait === null ? "" : heat(wait) };
+				const cooking = order && mostUrgent([order], this.loadedAt);
+				return { party, order: order?.name, tone: order ? this.tone({ orders: [order] }) : "free", timer: cooking ? clock(cooking.wait) : "", heat: cooking?.tone || "" };
 			});
 		},
 		tone(table) {

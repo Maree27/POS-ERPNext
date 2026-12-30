@@ -6,7 +6,7 @@ from frappe.utils import cint, cstr, flt, now_datetime
 
 from resto_pos import orders
 from resto_pos.menu import set_available
-from resto_pos.utils import lock, notify
+from resto_pos.utils import lock, notify, settings
 
 NEXT = {"New": "Preparing", "Preparing": "Ready", "Ready": "Served"}
 BACK = {"Preparing": "New", "Ready": "Preparing"}
@@ -57,12 +57,17 @@ def set_status(ticket_name, status):
 	save_ticket(ticket)
 
 	row_status = "Sent" if status == "New" else status
+	on_accept = settings().deduct_on == "Kitchen Accepts"
 	for order in documents:
 		if order.status not in orders.OPEN:
 			continue
-		for row in order.items:
-			if row.kot == ticket.name and row.kitchen_status != "Cancelled":
-				row.kitchen_status = row_status
+		rows = [row for row in order.items if row.kot == ticket.name and row.kitchen_status != "Cancelled"]
+		for row in rows:
+			row.kitchen_status = row_status
+		if on_accept and status == "New":
+			orders.return_ingredients(order, rows)
+		elif on_accept:
+			orders.take_ingredients(order, rows)
 		orders.save(order, kind="order")
 	if status == "Ready":
 		notify(
@@ -167,11 +172,13 @@ def rows_for(order, ticket_name, wanted):
 
 
 def finish_order(order):
-	"""Close every ticket of an order whose food was already handed over."""
+	"""Close every ticket of an order whose food was already handed over, accepted or not."""
 	rows = [row for row in order.items if row.kitchen_status in (*orders.COOKING, "Ready")]
 	names = {row.kot for row in rows if row.kot}
 	for row in rows:
 		row.kitchen_status = "Served"
+	if settings().deduct_on == "Kitchen Accepts":
+		orders.take_ingredients(order, rows)
 	orders.save(order)
 	if names:
 		now = now_datetime()

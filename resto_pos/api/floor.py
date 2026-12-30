@@ -32,18 +32,17 @@ def get_floor():
 	open_orders = frappe.db.sql(
 		"""select o.name, o.token, o.table_no, o.party, o.guests, o.status, o.payment_status, o.total,
 			o.order_type, o.discount_type, o.discount_value, o.delivery_charge,
-			o.customer_name, o.opened_at, o.alert, o.home_table, u.full_name as captain,
-			(select min(k.started_at) from `tabResto KOT` k where k.resto_order = o.name
-				and k.kot_type = 'New' and k.status = 'Preparing') as waiting_since
+			o.customer_name, o.opened_at, o.alert, o.home_table, u.full_name as captain
 		from `tabResto Order` o left join `tabUser` u on u.name = o.captain
 		where o.status in %(open)s and o.order_type = 'Dine In' order by o.party""",
 		{"open": orders.OPEN},
 		as_dict=True,
 	)
 	by_table = {}
+	cooking = orders.cooking_now([order.name for order in open_orders if order.status == "In Kitchen"])
 	for order in billing.show_payable(open_orders):
 		order.open_seconds = seconds_since(order.pop("opened_at"), now)
-		order.waiting_seconds = seconds_since(order.pop("waiting_since"), now)
+		order.cooking = cooking.get(order.name)
 		by_table.setdefault(order.table_no, []).append(order)
 
 	hold = cint(settings().hold_minutes)

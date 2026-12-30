@@ -85,12 +85,23 @@ export function isoDate(date = new Date()) {
 	return local.toISOString().slice(0, 10);
 }
 
-/** The green, yellow and red rule for a wait, using the station's own limits when it has them. */
-export function heat(seconds, station) {
-	const limits = (boot.stations || []).find((row) => row.name === station) || {};
-	const warn = (limits.warn_minutes || boot.warn_minutes) * 60;
-	const late = (limits.late_minutes || boot.late_minutes) * 60;
+/** Green until `warn` seconds, then yellow, and red from `late`. The server sends both with every ticket. */
+export function heat(seconds, { warn, late }) {
 	return seconds >= late ? "red" : seconds >= warn ? "yellow" : "green";
+}
+
+/** The cooking order that is nearest to being late: {wait, tone}, or null when nothing is cooking. */
+export function mostUrgent(orders, loadedAt) {
+	const waits = orders.filter((order) => order.cooking).map(({ cooking }) => ({ wait: ageing(cooking.seconds, loadedAt), ...cooking }));
+	if (!waits.length) return null;
+	const { wait, ...limits } = waits.reduce((worst, row) => (row.wait / row.late > worst.wait / worst.late ? row : worst));
+	return { wait, tone: heat(wait, limits) };
+}
+
+/** A cooking time as text: 45 min, 2 h, 1 h 30 min. */
+export function span(seconds) {
+	const total = Math.round(seconds / 60);
+	return [total >= 60 && `${Math.floor(total / 60)} h`, total % 60 && `${total % 60} min`].filter(Boolean).join(" ");
 }
 
 /** Seconds the server reported when `loadedAt` was taken, plus the time since. */
@@ -113,6 +124,7 @@ export function toast(text, tone = "info", ms = 3800, more = {}) {
 export function tapToast(row) {
 	dismiss(row.id);
 	if (row.keys) write("closed-ready", [...read("closed-ready", []), ...row.keys].slice(-200));
+	if (row.rejected) write("closed-rejected", [...read("closed-rejected", []), row.rejected].slice(-100));
 	if (row.open) go("order", row.open);
 }
 
@@ -213,13 +225,14 @@ async function request(method, args) {
 
 function openAgain() {
 	if (otherLogin()) sessionStorage.setItem("resto:swapped", boot.user.full_name);
-	location.href = "/login?redirect-to=/resto";
+	// It asks for the PIN or the password when nobody is signed in.
+	location.href = "/resto";
 }
 
 /** One browser holds one login. Signing in or out in another tab changes it for this tab too. */
 function otherLogin() {
 	const user = document.cookie.match(/(?:^|; )user_id=([^;]*)/)?.[1];
-	return !!user && decodeURIComponent(user) !== boot.user.name;
+	return !!user && !!boot.user && decodeURIComponent(user) !== boot.user.name;
 }
 
 /** Like call, but shows the error and resolves to undefined. */
@@ -316,11 +329,7 @@ function connect() {
 		announce(revision !== null && event.revision > revision + 1 ? null : event.kind);
 		revision = Math.max(revision ?? 0, event.revision);
 		if (event.kind === "ready" && can("ready_alert")) pulse();
-		if (event.kind === "rejected" && can("take_order")) {
-			const place = event.table ? `Table ${event.table}` : `#${event.token}`;
-			toast(`${place}: ${event.station} rejected ${event.dishes}. ${event.reason}`, "bad", 15000);
-			navigator.vibrate?.([200, 100, 200]);
-		}
+		if (event.kind === "rejected" && can("take_order")) pulse();
 		if (event.kind === "menu") loadMenu(true).catch(() => {});
 	});
 }
@@ -357,6 +366,25 @@ function showReady(tickets) {
 	navigator.vibrate?.([150, 80, 150]);
 }
 
+/** What the kitchen turned down and why. It stays until someone confirms on the order that the guest knows. */
+function showRejected(orders) {
+	const seen = read("seen-rejected", []);
+	const closed = read("closed-rejected", []);
+	const wanted = new Map(orders.map((row) => [`${row.order} ${row.alert}`, row]));
+	const shown = state.toasts.filter((row) => row.rejected);
+	for (const row of shown) if (!wanted.has(row.rejected)) dismiss(row.id);
+	for (const [key, row] of wanted) {
+		if (closed.includes(key) || shown.some((other) => other.rejected === key)) continue;
+		const place = row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}` : `${row.order_type} #${row.token}`;
+		toast(`${place}: ${row.alert.split("\n").join(" ")}`, "bad", READY_STAYS, { open: row.order, rejected: key });
+	}
+	const fresh = [...wanted.keys()].filter((key) => !seen.includes(key));
+	if (!fresh.length) return;
+	write("seen-rejected", [...seen, ...fresh].slice(-100));
+	if (read("ready-sound", true)) chime([660, 494]);
+	navigator.vibrate?.([200, 100, 200]);
+}
+
 let checking = false;
 
 async function pulse() {
@@ -369,7 +397,9 @@ async function pulse() {
 		if (result.user !== boot.user.name) return openAgain();
 		if (missed || (revision !== null && result.revision !== revision)) announce();
 		revision = result.revision;
+		state.shiftOpen = result.shift;
 		showReady(result.ready || []);
+		showRejected(result.rejected || []);
 		if (state.menu && result.menu !== state.menu.revision) loadMenu(true).catch(() => {});
 	} catch (error) {
 		behind = true;

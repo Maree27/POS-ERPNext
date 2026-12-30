@@ -11,6 +11,7 @@
 				<div class="top-clock">{{ clockTime }}<small>{{ clockDay }}</small></div>
 				<button class="icon-btn" :aria-label="dark ? 'Light screen' : 'Dark screen'" @click="setTheme(dark ? 'light' : 'dark')"><Icon :name="dark ? 'sun' : 'moon'" /></button>
 				<a v-if="boot.desk" class="btn" href="/desk" aria-label="Go to the ERPNext desk" @click="toDesk"><Icon name="desk" /><span class="desk-word">Desk</span></a>
+				<button v-if="boot.pin_device" class="btn" aria-label="Switch person" @click="signOut()"><Icon name="people" /><span class="desk-word">Switch</span></button>
 				<button class="me" :class="{ off: !state.online }" :title="`${boot.user.full_name}, ${state.online ? 'connected' : 'no connection'}`" :aria-label="`${boot.user.full_name}, settings`" @click="open('settings')">{{ initials }}</button>
 			</div>
 		</header>
@@ -20,12 +21,13 @@
 				<span>{{ connection }}</span>
 				<button v-if="outbox.rows.length" class="btn" @click="showOutbox = true">{{ stuck.length ? "Fix now" : "See what is waiting" }}</button>
 			</div>
-			<div v-if="needsShift" class="strip info" role="status"><span>Your shift is not open yet. Open it to take payments.</span><button class="btn" @click="open('cash')">Open shift</button></div>
+			<div v-if="shiftClosed && !gated && view !== 'cash'" class="strip info" role="status"><span>The shift is not open yet, so nobody can take orders.</span><button v-if="$can('run_shift')" class="btn" @click="open('cash')">Open shift</button></div>
 			<div v-if="!boot.ready" class="gate">
 				<h1>Almost ready</h1>
 				<p>Choose a POS Profile in Resto Settings to connect the restaurant to your company, stock and payment modes.</p>
 				<a class="btn primary" href="/desk/resto-settings">Open Resto Settings</a>
 			</div>
+			<ShiftGate v-else-if="gated" />
 			<component v-else :is="screen" :key="screenKey" :id="state.route.id" />
 		</main>
 
@@ -48,15 +50,16 @@
 		</Sheet>
 
 		<div class="toasts" aria-live="polite">
-			<button v-for="row in state.toasts" :key="row.id" class="toast" :class="[row.tone, { ready: row.ready }]" @click="tapToast(row)">{{ row.text }}</button>
+			<button v-for="row in state.toasts" :key="row.id" class="toast" :class="[row.tone, { ready: row.ready || row.rejected, refused: row.rejected }]" @click="tapToast(row)">{{ row.text }}</button>
 		</div>
 	</div>
 </template>
 
 <script>
 import { boot, can, go, money, now, setTheme, startLive, state, tapToast, toDesk } from "./store";
-import { discard, outbox, retry, startOffline } from "./offline";
+import { discard, outbox, retry, signOut, startOffline } from "./offline";
 import CashView from "./CashView.vue";
+import CookTimesView from "./CookTimesView.vue";
 import FloorView from "./FloorView.vue";
 import KitchenView from "./KitchenView.vue";
 import LayoutView from "./LayoutView.vue";
@@ -65,6 +68,7 @@ import OrderView from "./OrderView.vue";
 import PermissionsView from "./PermissionsView.vue";
 import ReportsView from "./ReportsView.vue";
 import ReservationsView from "./ReservationsView.vue";
+import ShiftGate from "./ShiftGate.vue";
 import SettingsView from "./SettingsView.vue";
 import StaffView from "./StaffView.vue";
 import StockView from "./StockView.vue";
@@ -83,11 +87,13 @@ const SCREENS = {
 	layout: { component: LayoutView, needs: "edit_layout", parent: "settings" },
 	staff: { component: StaffView, needs: "manage_staff", parent: "settings" },
 	permissions: { component: PermissionsView, needs: "edit_settings", parent: "settings" },
+	cooking: { component: CookTimesView, needs: "edit_settings", parent: "settings" },
 	upload: { component: UploadView, needs: "edit_settings", parent: "settings" },
 };
 const KIND = { submit: "Order", pay: "Payment", finish: "Handed over" };
 
 export default {
+	components: { ShiftGate },
 	data() {
 		const allowed = Object.entries(SCREENS)
 			.filter(([, row]) => row.label && (!row.needs || can(row.needs)))
@@ -117,8 +123,12 @@ export default {
 			if (!this.state.online) return `No connection. You can still take orders and payments.${count ? ` ${waiting}.` : ""}`;
 			return `${waiting}.`;
 		},
-		needsShift() {
-			return boot.ready && boot.require_shift && can("run_shift") && !can("approve_shift") && !this.state.shiftOpen && this.view !== "cash";
+		shiftClosed() {
+			return boot.ready && !!boot.require_shift && !this.state.shiftOpen;
+		},
+		/** Selling waits for the shift. The kitchen can finish what it has, and managers can still set things up. */
+		gated() {
+			return this.shiftClosed && ["floor", "orders", "order"].includes(this.view);
 		},
 		primary() {
 			return this.allowed.slice(0, this.allowed.length > 5 ? 4 : 5);
@@ -151,6 +161,7 @@ export default {
 		tapToast,
 		retry,
 		setTheme,
+		signOut,
 		toDesk,
 		about(row) {
 			const { ref, details, lines, payments } = row.shown;
