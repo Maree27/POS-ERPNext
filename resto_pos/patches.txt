@@ -4,3 +4,4 @@
 resto_pos.patches.set_new_defaults
 resto_pos.patches.use_erpnext_masters
 resto_pos.patches.deduct_on_accept
+resto_pos.patches.number_invoices

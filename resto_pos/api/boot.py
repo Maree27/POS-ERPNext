@@ -2,7 +2,7 @@ import frappe
 from frappe.utils import add_to_date, cint, flt
 
 from resto_pos import billing, choices, menu, orders, pin, stock
-from resto_pos.permissions import MANAGER, can, capabilities
+from resto_pos.permissions import MANAGER, can, capabilities, discounts_off
 from resto_pos.utils import api, menu_revision, notify, now_datetime, revision, settings
 
 READY_MINUTES = 15
@@ -16,6 +16,7 @@ def boot_data():
 		"revision": revision(),
 		"user": {"name": user.name, "full_name": user.full_name, "image": user.user_image},
 		"capabilities": capabilities(),
+		"discounts_off": discounts_off(),
 		"desk": user.user_type == "System User",
 		"site": frappe.local.site,
 		"socketio_port": frappe.conf.socketio_port or 9000,
@@ -39,6 +40,7 @@ def boot_data():
 		"service_charge_percent": flt(conf.service_charge_percent),
 		"round_total_to": billing.rounding_step(),
 		"taxes": [],
+		"receipt_logo": conf.receipt_logo,
 		"receipt_header": conf.receipt_header,
 		"receipt_footer": conf.receipt_footer,
 		"quick_notes": [note.strip() for note in (conf.quick_notes or "").splitlines() if note.strip()],

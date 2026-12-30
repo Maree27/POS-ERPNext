@@ -43,6 +43,7 @@ def view(order, usage=None, tickets=None):
 		"discount_type": order.discount_type,
 		"discount_value": order.discount_value,
 		"discount_reason": order.discount_reason,
+		"item_discount": order.item_discount,
 		"totals": billing.order_totals(order),
 		"items": [
 			{
@@ -52,6 +53,9 @@ def view(order, usage=None, tickets=None):
 				"qty": row.qty,
 				"rate": row.rate,
 				"amount": row.amount,
+				"discount_percent": row.discount_percent,
+				"discount_reason": row.discount_reason,
+				"discount": orders.dish_discount(row, row.qty),
 				"seat": row.seat,
 				"notes": None if row.is_combo else row.notes,
 				"status": row.kitchen_status,
@@ -90,6 +94,8 @@ def ticket_view(ticket):
 		"table_no": ticket.table_no,
 		"party": ticket.party,
 		"moved_from": ticket.moved_from,
+		"captain": frappe.get_cached_value("User", ticket.captain, "full_name") if ticket.captain else None,
+		"order_notes": frappe.db.get_value("Resto Order", ticket.resto_order, "notes"),
 		"status": ticket.status,
 		"cook_time": cint(ticket.cook_time),
 		"customer_name": ticket.customer_name,
@@ -103,6 +109,7 @@ def ticket_view(ticket):
 				"notes": row.notes,
 				"addons": row.addons,
 				"combo": row.combo,
+				"cancelled": row.cancelled,
 			}
 			for row in ticket.items
 		],
@@ -200,7 +207,7 @@ def list_orders(order_type=None, state="open", search=None, start=0, from_date=N
 	rows = frappe.db.sql(
 		f"""select o.name, o.token, o.order_type, o.status, o.payment_status, o.table_no, o.party, o.guests,
 			o.customer_name, o.phone, o.channel, o.channel_ref, o.total, o.opened_at, o.promised_at, o.delivery_mode,
-			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.delivery_charge,
+			o.alert, o.rider, o.cancel_reason, o.discount_type, o.discount_value, o.item_discount, o.delivery_charge,
 			(select sum(i.qty) from `tabResto Order Item` i
 				where i.parent = o.name and i.kitchen_status != 'Cancelled' and i.is_part = 0) as dishes
 		from `tabResto Order` o where {where}
@@ -441,8 +448,29 @@ def serve(order):
 @api("view_floor")
 def get_tickets(order):
 	"""Kitchen tickets of an order, for printing again."""
-	names = frappe.get_all("Resto KOT", {"resto_order": order}, pluck="name", order_by="sent_at asc")
+	names = frappe.get_all(
+		"Resto KOT", {"resto_order": order, "status": ["!=", "Cancelled"]}, pluck="name", order_by="sent_at asc"
+	)
 	return [ticket_view(frappe.get_doc("Resto KOT", name)) for name in names]
+
+
+@api("view_floor", write=True)
+def print_tickets(order):
+	"""Tickets to print now: those without paper yet, or all of them again as copies."""
+	names = frappe.get_all("Resto KOT", {"resto_order": order, "status": ["!=", "Cancelled"]}, pluck="name")
+	return tickets_to_print(names)
+
+
+def tickets_to_print(names):
+	rows = frappe.get_all(
+		"Resto KOT", {"name": ["in", names]}, ["name", "printed"], order_by="sent_at asc, station asc"
+	)
+	fresh = [row for row in rows if not row.printed]
+	for row in fresh:
+		frappe.db.set_value("Resto KOT", row.name, "printed", 1, update_modified=False)
+	return [
+		{**ticket_view(frappe.get_doc("Resto KOT", row.name)), "copy": row.printed} for row in fresh or rows
+	]
 
 
 @api("view_floor")

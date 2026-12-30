@@ -82,8 +82,9 @@ function round(value) {
 
 /** The same sum as resto_pos.billing.totals on the server. */
 export function totals(subtotal, order) {
-	const wanted = order.discount_type === "Amount" ? order.discount_value || 0 : (subtotal * (order.discount_value || 0)) / 100;
-	const discount = round(Math.min(wanted, subtotal));
+	const onDishes = order.item_discount || 0;
+	const wanted = order.discount_type === "Amount" ? order.discount_value || 0 : ((subtotal - onDishes) * (order.discount_value || 0)) / 100;
+	const discount = round(Math.min(wanted + onDishes, subtotal));
 	const after = round(subtotal - discount);
 	const inclusive = boot.taxes.filter((tax) => tax.inclusive).reduce((sum, tax) => sum + tax.rate, 0);
 	const net = after / (1 + inclusive / 100);
@@ -94,7 +95,7 @@ export function totals(subtotal, order) {
 	const exact = round(after + extra + service + delivery);
 	const step = boot.round_total_to;
 	const total = step > 0 ? round(Math.floor(exact / step + 0.5) * step) : exact;
-	return { subtotal: round(subtotal), discount, service_charge: service, delivery_charge: delivery, tax, rounding: round(total - exact), total };
+	return { subtotal: round(subtotal), item_discount: onDishes, discount, service_charge: service, delivery_charge: delivery, tax, rounding: round(total - exact), total };
 }
 
 function shownLines(rows, status) {

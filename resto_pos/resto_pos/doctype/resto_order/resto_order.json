@@ -39,6 +39,7 @@
   "alert",
   "column_break_4",
   "total",
+  "item_discount",
   "discount_type",
   "discount_value",
   "discount_reason",
@@ -251,6 +252,12 @@
    "label": "Total"
   },
   {
+   "fieldname": "item_discount",
+   "fieldtype": "Currency",
+   "label": "Discount on Dishes",
+   "read_only": 1
+  },
+  {
    "default": "Percent",
    "fieldname": "discount_type",
    "fieldtype": "Select",
@@ -285,7 +292,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-22 12:30:00.000000",
+ "modified": "2026-12-30 07:40:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto Order",

@@ -16,8 +16,54 @@ CUSTOM_FIELDS = {
 			"no_copy": 1,
 			"search_index": 1,
 			"module": "Resto POS",
+		},
+		{
+			"fieldname": "resto_order",
+			"label": "Restaurant Order",
+			"fieldtype": "Link",
+			"options": "Resto Order",
+			"insert_after": "pos_profile",
+			"read_only": 1,
+			"no_copy": 1,
+			"search_index": 1,
+			"module": "Resto POS",
+		},
+		{
+			"fieldname": "resto_order_no",
+			"label": "Order Number",
+			"fieldtype": "Data",
+			"insert_after": "resto_order",
+			"read_only": 1,
+			"no_copy": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"module": "Resto POS",
+		},
+	],
+	"Sales Invoice Item": [
+		{
+			"fieldname": "resto_bill_item",
+			"label": "Restaurant Bill Line",
+			"fieldtype": "Data",
+			"insert_after": "description",
+			"hidden": 1,
+			"read_only": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"module": "Resto POS",
 		}
-	]
+	],
+	"Sales Invoice Payment": [
+		{
+			"fieldname": "resto_paid_by",
+			"label": "Paid By",
+			"fieldtype": "Data",
+			"insert_after": "amount",
+			"read_only": 1,
+			"in_list_view": 1,
+			"module": "Resto POS",
+		}
+	],
 }
 
 

@@ -144,6 +144,12 @@ def capabilities(user=None):
 	return allowed
 
 
+def discounts_off(user=None):
+	"""True when someone's role may give discounts but the POS Profile does not let anybody."""
+	pos = pos_profile()
+	return bool(pos and not pos.allow_discount_change) and "discount" in by_role(user or frappe.session.user)
+
+
 def by_role(user):
 	roles = set(frappe.get_roles(user))
 	if user == "Administrator" or "System Manager" in roles:
@@ -162,7 +168,7 @@ def require(capability):
 		if left_out(frappe.session.user) and not by_role(frappe.session.user):
 			frappe.throw(_("You are not listed on the POS Profile. Ask a manager."), frappe.PermissionError)
 		if capability in DISCOUNTS and capability in by_role(frappe.session.user):
-			frappe.throw(_("Discounts are switched off on the POS Profile."), frappe.PermissionError)
+			frappe.throw(_("Discounts are switched off on the POS Profile. A manager can switch them on."), frappe.PermissionError)
 		frappe.throw(_("Your role does not allow this. Ask a manager."), frappe.PermissionError)
 
 

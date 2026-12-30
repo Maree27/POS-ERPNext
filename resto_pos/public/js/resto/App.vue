@@ -3,7 +3,7 @@
 		<header class="topbar">
 			<div class="top-name"><img src="/assets/resto_pos/images/logo.svg" alt="" /><span>{{ boot.restaurant_name || "Resto POS" }}</span></div>
 			<nav class="nav" aria-label="Main">
-				<button v-for="item in primary" :key="item.view" class="nav-item" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)"><Icon :name="item.icon" /><span>{{ item.label }}</span></button>
+				<button v-for="item in primary" :key="item.view" class="nav-item" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)"><Icon :name="item.icon" /><span>{{ item.label }}</span><b v-if="item.view === 'orders' && state.rejected" class="nav-count" :aria-label="`${state.rejected} rejected by the kitchen`">{{ state.rejected }}</b></button>
 				<button v-if="extra.length" class="nav-item only-phone" :class="{ on: extra.some((item) => item.view === active) }" @click="more = true"><Icon name="more" /><span>More</span></button>
 				<button v-for="item in extra" :key="item.view" class="nav-item not-phone" :class="{ on: active === item.view }" :aria-current="active === item.view ? 'page' : null" @click="open(item.view)"><Icon :name="item.icon" /><span>{{ item.label }}</span></button>
 			</nav>

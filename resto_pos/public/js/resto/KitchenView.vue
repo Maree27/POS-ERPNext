@@ -6,7 +6,7 @@
 				<button role="tab" :aria-selected="!station" :class="{ on: !station }" @click="pick('')">All <small>{{ count("") }}</small></button>
 				<button v-for="row in stations" :key="row.name" role="tab" :aria-selected="station === row.name" :class="{ on: station === row.name }" @click="pick(row.name)">{{ row.name }} <small>{{ count(row.name) }}</small></button>
 			</div>
-			<div class="seg"><button :class="{ on: !served }" :aria-pressed="!served" @click="show(false)">To do</button><button :class="{ on: served }" :aria-pressed="!!served" @click="show(true)">Served<template v-if="served"> {{ served.orders.length }}</template></button></div>
+			<div class="seg"><button :class="{ on: !served }" :aria-pressed="!served" @click="show(false)">To do</button><button :class="{ on: served }" :aria-pressed="!!served" @click="show(true)">Served{{ served ? ` (${served.orders.length})` : "" }}</button></div>
 			<div class="spacer"></div>
 			<ul v-if="!served" class="heat-key" aria-label="Timer colours, counted from Accept">
 				<li><i class="green"></i>On time</li><li><i class="yellow"></i>{{ limits.warn }} min</li><li><i class="red"></i>{{ limits.late }} min</li>
@@ -48,6 +48,7 @@
 						<p>#{{ card.parts[0].token }}<template v-if="card.parts.length === 1"> · {{ card.parts[0].station }} · {{ card.parts[0].sent_at }}</template><template v-if="card.parts[0].captain"> · {{ card.parts[0].captain }}</template></p>
 					</div>
 					<strong v-if="card.parts.length === 1" class="kot-clock">{{ clockText(card.parts[0]) }}</strong>
+					<button class="kot-print" :aria-label="`Print the kitchen ticket of order ${card.parts[0].token}`" @click="print(card)"><Icon name="print" /></button>
 				</header>
 				<p v-if="card.facts.length" class="kot-guest"><span v-for="text in card.facts" :key="text">{{ text }}</span></p>
 				<p v-if="card.parts[0].order_notes" class="kot-note">{{ card.parts[0].order_notes }}</p>
@@ -103,6 +104,7 @@
 
 <script>
 import { chime } from "./alerts";
+import { printTickets } from "./print";
 import { ageing, answeredAt, attempt, boot, call, can, heat, onChange, read, span, toast, write } from "./store";
 
 const REASONS = ["Meat not available", "Out of stock", "Kitchen too busy", "Station closed", "Note not clear"];
@@ -187,6 +189,10 @@ export default {
 			} catch (error) {
 				if (!this.loaded) toast(error.message, "bad");
 			}
+		},
+		async print(card) {
+			const tickets = await attempt("kitchen.print_tickets", { tickets: card.parts.map((kot) => kot.name) });
+			if (tickets) printTickets(tickets);
 		},
 		count(station) {
 			return this.counts.filter((row) => (!station || row.station === station) && row.status !== "Ready").reduce((sum, row) => sum + row.tickets, 0);

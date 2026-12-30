@@ -18,6 +18,7 @@
   "customer_name",
   "promised_at",
   "offline",
+  "printed",
   "times_section",
   "sent_at",
   "cook_time",
@@ -34,6 +35,13 @@
   "items"
  ],
  "fields": [
+  {
+   "default": "0",
+   "fieldname": "printed",
+   "fieldtype": "Check",
+   "label": "Printed",
+   "read_only": 1
+  },
   {
    "fieldname": "resto_order",
    "fieldtype": "Link",
@@ -197,7 +205,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-30 03:00:00.000000",
+ "modified": "2026-12-30 08:30:00.000000",
  "modified_by": "Administrator",
  "module": "Resto POS",
  "name": "Resto KOT",

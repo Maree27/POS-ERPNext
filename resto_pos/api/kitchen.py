@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import add_to_date, cint
 
 from resto_pos import billing, kitchen, orders
+from resto_pos.api.orders import tickets_to_print
 from resto_pos.utils import api, business_date, day_bounds, now_datetime, parse, seconds_since
 
 LIMIT = 200
@@ -146,3 +147,8 @@ def mark_line(ticket, line, done=1):
 	if document.status == "Preparing" and all(row.done or row.cancelled for row in document.items):
 		document = kitchen.set_status(ticket, "Ready")
 	return {"status": document.status}
+
+
+@api("view_kitchen", write=True)
+def print_tickets(tickets):
+	return tickets_to_print(parse(tickets, []))

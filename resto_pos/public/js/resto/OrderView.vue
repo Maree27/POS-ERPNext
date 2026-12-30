@@ -97,7 +97,8 @@
 							</button>
 						</div>
 						<div class="line-end">
-							<b>{{ $money(line.amount) }}</b>
+							<b>{{ $money(line.amount - (line.discount || 0)) }}</b>
+							<small v-if="line.discount" class="good">{{ $qty(line.discount_percent) }}% off</small>
 							<span v-if="!line.draft" class="pill" :class="line.status">{{ line.waiting ? "On this device" : line.rejected ? "Rejected" : line.paid >= line.qty && line.status !== "Cancelled" ? "Paid" : LABEL[line.status] }}</span>
 						</div>
 					</div>
@@ -131,6 +132,7 @@
 							<button v-if="order.items.some((row) => row.status !== 'Cancelled') && order.payment_status !== 'Paid' && $can('split_bill')" class="btn grow" :class="{ primary: !held && !hasReady }" @click="openBill()"><Icon name="card" />{{ $can("take_payment") ? "Bill and pay" : "Bill" }}</button>
 							<p v-if="order.payment_status === 'Paid'" class="paid-note"><Icon name="check" />Paid. Closes once everything is {{ dineIn ? "served" : "handed over" }}.</p>
 						</template>
+						<button v-if="cooked && !order.local && !order.waiting" class="btn wide" @click="reprint"><Icon name="print" />Print kitchen ticket</button>
 					</template>
 				</div>
 				<div v-else-if="order" class="foot-actions">
@@ -156,7 +158,12 @@
 					<button v-for="n in people" :key="n" class="chip" :class="{ on: chosen.seat === n }" :aria-pressed="chosen.seat === n" @click="setSeat(n)">{{ n ? `Person ${n}` : "Shared" }}</button>
 				</div>
 			</template>
-			<ReasonForm v-if="!partServed(chosen) && chosen.free && (chosen.status === 'New' || $can('void_sent'))" :max="chosen.free" :need-reason="chosen.status !== 'New'" action="Remove from order" @submit="cancelLine" />
+			<template v-if="canDiscount(chosen)">
+				<button v-if="!discounting" class="btn wide" @click="discounting = true"><Icon name="tag" />{{ chosen.discount_percent ? `Change discount (${$qty(chosen.discount_percent)}%)` : "Discount on this dish" }}</button>
+				<DiscountForm v-else :order="order" :dish="chosen" @done="discounted" />
+			</template>
+			<p v-if="discounting"></p>
+			<ReasonForm v-else-if="!partServed(chosen) && chosen.free && (chosen.status === 'New' || $can('void_sent'))" :max="chosen.free" :need-reason="chosen.status !== 'New'" action="Remove from order" @submit="cancelLine" />
 			<p v-else-if="partServed(chosen)" class="hint">Served dishes stay on the bill. Use a discount if something was wrong.</p>
 			<p v-else-if="chosen.free" class="hint">This dish is in the kitchen. A manager can remove it.</p>
 		</Sheet>
@@ -211,9 +218,10 @@
 <script>
 import { ageing, answeredAt, attempt, boot, call, can, go, loadMenu, onChange, read, span, state, toast, uid, write } from "./store";
 import { finishOffline, localOrder, onSent, outline, sentName, submitOffline, withWaiting } from "./offline";
-import { printTickets } from "./print";
+import { printKitchen, printTickets } from "./print";
 import { combosWith, missing } from "./rules";
 import CheckoutSheet from "./CheckoutSheet.vue";
+import DiscountForm from "./DiscountForm.vue";
 import DishArt from "./DishArt.vue";
 import DishSheet from "./DishSheet.vue";
 import GuestForm from "./GuestForm.vue";
@@ -230,7 +238,7 @@ const STEPS = ["Open", "In Kitchen", "Ready", "Served", "Completed"];
 const STEP_NAMES = { "In Kitchen": "Kitchen", Completed: "Paid" };
 
 export default {
-	components: { CheckoutSheet, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm, SeatMove },
+	components: { CheckoutSheet, DiscountForm, DishArt, DishSheet, GuestForm, MoveSheet, NoteField, OfflinePay, ReasonForm, SeatMove },
 	props: { id: String },
 	data() {
 		return {
@@ -247,6 +255,7 @@ export default {
 			extraPeople: 0,
 			picking: null, // {dish, line} while the dish sheet is open
 			chosen: null,
+			discounting: false,
 			noting: null, // {line, targets, notes} while a note is written
 			paySeat: null, sheet: null,
 			guest: {},
@@ -310,7 +319,7 @@ export default {
 			return this.people
 				.map((seat) => {
 					const mine = lines.filter((row) => row.seat === seat);
-					return { seat, lines: mine, total: mine.reduce((sum, row) => sum + row.amount, 0) };
+					return { seat, lines: mine, total: mine.reduce((sum, row) => sum + row.amount - (row.discount || 0), 0) };
 				})
 				.filter((group) => group.lines.length);
 		},
@@ -326,6 +335,9 @@ export default {
 		},
 		held() {
 			return this.order?.items.some((row) => row.status === "New");
+		},
+		cooked() {
+			return this.order?.items.some((row) => ["Sent", "Preparing", "Ready"].includes(row.status));
 		},
 		hasReady() {
 			return this.order?.items.some((row) => row.status === "Ready" || row.parts.some((part) => part.status === "Ready"));
@@ -346,6 +358,9 @@ export default {
 	watch: {
 		group: "fromTop",
 		search: "fromTop",
+		chosen() {
+			this.discounting = false;
+		},
 		sheet(value) {
 			if (value === "guest") {
 				this.guest = { ...this.info };
@@ -428,6 +443,13 @@ export default {
 			const order = this.order;
 			if (!order || order.local || order.waiting || order.outline || !state.online || this.cart.length || !this.isOpen || this.groups.length < 2) return false;
 			return can("take_payment") && can("split_bill") && group.lines.some((row) => row.free > 0);
+		},
+		canDiscount(line) {
+			return (can("discount") || boot.discounts_off) && line.free > 0 && line.status !== "Cancelled" && state.online && !this.order.local && !this.order.waiting;
+		},
+		discounted({ order }) {
+			this.order = order;
+			this.chosen = null;
 		},
 		openBill(seat = null) {
 			this.paySeat = seat;
@@ -586,7 +608,7 @@ export default {
 			if (send) {
 				if (result.usage.some((row) => row.short)) this.usage = result.usage;
 				else toast(`Sent to ${[...new Set(result.tickets.map((row) => row.station))].join(" and ")}`, "good");
-				if (read("print-kot")) printTickets(result.tickets);
+				if (read("print-kot")) printKitchen(result.name);
 			} else toast("Order held. Send it when the guests are ready.");
 			if (this.id === "new") {
 				state.draft = null;
@@ -684,8 +706,7 @@ export default {
 		},
 		async reprint() {
 			this.sheet = null;
-			const tickets = await attempt("orders.get_tickets", { order: this.order.name });
-			if (tickets) printTickets(tickets);
+			await printKitchen(this.order.name);
 		},
 		moved(target) {
 			this.sheet = null;

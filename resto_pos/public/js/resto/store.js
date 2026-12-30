@@ -16,6 +16,7 @@ export const state = reactive({
 	worker: false, // the page can open without a connection
 	theme: read("theme") || "light",
 	shiftOpen: !!boot.shift_open,
+	rejected: 0, // open orders with a kitchen note that nobody confirmed
 	draft: null, // what a new order is for, before its first dish is sent
 });
 
@@ -114,8 +115,8 @@ export function ageing(seconds, loadedAt) {
 /** `more` can hold `open`, an order that a tap goes to, and for food alerts `ready`, the order, and the `keys` of its tickets. */
 export function toast(text, tone = "info", ms = 3800, more = {}) {
 	const id = uid();
-	const alerts = state.toasts.filter((row) => row.ready);
-	const others = state.toasts.filter((row) => !row.ready);
+	const alerts = state.toasts.filter((row) => row.ready || row.rejected);
+	const others = state.toasts.filter((row) => !row.ready && !row.rejected);
 	// Food that is waiting stays on the screen when other messages come in.
 	state.toasts = [...alerts.slice(-4), ...others.slice(-2), { id, text, tone, ...more }];
 	setTimeout(() => dismiss(id), ms);
@@ -368,6 +369,7 @@ function showReady(tickets) {
 
 /** What the kitchen turned down and why. It stays until someone confirms on the order that the guest knows. */
 function showRejected(orders) {
+	state.rejected = orders.length;
 	const seen = read("seen-rejected", []);
 	const closed = read("closed-rejected", []);
 	const wanted = new Map(orders.map((row) => [`${row.order} ${row.alert}`, row]));
@@ -377,6 +379,8 @@ function showRejected(orders) {
 		if (closed.includes(key) || shown.some((other) => other.rejected === key)) continue;
 		const place = row.table_no ? `Table ${row.table_no}${row.party && row.party !== "A" ? ` / ${row.party}` : ""}` : `${row.order_type} #${row.token}`;
 		toast(`${place}: ${row.alert.split("\n").join(" ")}`, "bad", READY_STAYS, { open: row.order, rejected: key });
+		// On a phone it would cover the screen. The number on Orders stays.
+		if (window.innerWidth < 720) setTimeout(() => state.toasts.filter((other) => other.rejected === key).forEach((other) => tapToast({ ...other, open: null })), 20000);
 	}
 	const fresh = [...wanted.keys()].filter((key) => !seen.includes(key));
 	if (!fresh.length) return;

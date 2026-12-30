@@ -23,7 +23,7 @@ A restaurant point of sale for ERPNext 16. Staff work on one page, `/resto`, on 
 - **Previous orders:** search every closed order by date, number, table, guest or phone, print it again or order the same again.
 - **Staff and permissions:** add people, give them roles, and tick what each role may do.
 - **Offline:** the page opens and takes orders and payments without a connection, and sends them when it is back.
-- **Reports:** 23 reports on the POS page, each with dates, print and CSV:
+- **Reports:** 24 reports on the POS page, each with dates, print and CSV. The same reports are on the Resto POS page of the ERPNext desk, for System Managers, managers and cash supervisors:
   - Sales: day closing, daily, monthly, by hour, average bill, service type, payment modes, bill register, table.
   - Menu: dish, item group, add-on.
   - Staff and guests: staff sales, dishes per staff member, customers, repeat customers, customers per day.
@@ -93,7 +93,7 @@ If you made the sample restaurant before add-ons and combos existed, add them wi
 | Payment Methods | The payment buttons, and which one is chosen first |
 | Item Groups | Only these groups, and the groups below them, are sold. They set the order of the tabs. If the list is empty, every group with dishes is shown. |
 | Price List | Dish prices. If it is empty, the one in Selling Settings is used. Without an Item Price, the POS uses the Fallback Price on the Resto Menu Item, then the Standard Selling Rate of the Item. An Item with none of these is not on the menu. |
-| Allow User to Edit Discount | Must be on for anyone to give a discount. Roles still decide who, and how much. |
+| Allow User to Edit Discount | Must be on for anyone to give a discount. ERPNext leaves it off for a new profile. A manager can switch it on from the Discount button of a bill. Roles still decide who, and how much. |
 | Disable Rounded Total | Switches off the rounding set in Resto Settings |
 | Print Receipt on Order Complete | Printing a receipt after payment is on, unless a device switched it off |
 | Hide Images, Hide Unavailable Items | Dish photos, and sold out dishes, are not shown |
@@ -162,7 +162,15 @@ These need a connection: splitting a bill, discounts, refunds, joining or splitt
 
 ## How sales reach ERPNext
 
-Paying a bill marks it paid at once. A background job then creates and submits the Sales Invoice. If that fails, for example because an account is missing, the bill stays paid and supervisors see it under Reports with a "Try again" button.
+Paying a bill marks it paid at once. When everybody at the table has paid, a background job creates and submits one Sales Invoice for the order. It carries the order number, and its payments show which guest paid what. Dishes ordered after everybody has paid go on a second invoice with the same order number. If some guests still owe money six hours later, what was paid is booked without them. A refund makes a credit note for that guest only.
+
+A discount can be on the full bill, on the bill of one guest, or a percentage off one dish. The cashier limit counts all of them together. On the invoice, a dish discount is on the line of the dish and the rest is the additional discount.
+
+Receipts print on 80 mm paper, or 58 mm if a device is set to small paper under Settings. The logo, header and footer are in Resto Settings.
+
+**Kitchen tickets on paper.** Press **Print kitchen ticket** on a sent order, or the printer sign on a card of the Kitchen screen. Only dishes the kitchen has no paper of yet are printed. If everything was printed before, it prints again marked as a copy. The ticket comes out of the default printer of the device that is used, so set the kitchen printer as the default there, or pick it in the print window. A device can also print every ticket on sending: Settings, **Print kitchen tickets when sending**.
+
+If booking fails, for example because an account is missing, the bill stays paid and supervisors see it under Reports with a "Try again" button.
 
 A combo is one line on the invoice, and add-ons are part of the price of their dish. The line description lists both. Under Dish sales, the money of a combo is on the combo, and its dishes are counted under "Sold in Combos".
 
@@ -173,7 +181,7 @@ Ingredients leave stock when the kitchen accepts the order. In Resto Settings yo
 - One restaurant per site.
 - Tax templates may only use "On Net Total" rows. The service charge is not taxed.
 - Cash in, cash out and shift differences are recorded in the shift but are not posted to the accounts.
-- Printing uses the browser's print window. There is no direct printer connection.
+- Printing uses the browser, so any printer that Windows, Android or macOS can use works, by USB or network. There is no direct printer connection.
 - Online orders are entered by staff. There is no link to delivery apps.
 - A combo is moved, cancelled and paid as a whole. Each dish in it has its own kitchen note.
 - A combo has one tax treatment, that of the POS Profile, for all its dishes.
